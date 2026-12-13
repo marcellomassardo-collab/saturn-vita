@@ -5663,7 +5663,7 @@ static int rstv_slot_batch(struct Slot * slot, struct Scsp * s, s16 * out, int n
 static s16 rstv_slot_out[32][RSTV_SCSP_MAX_BATCH];
 static int rstv_slot_nz[32];
 
-int rstv_scsp_fm_batch = 1; /* ADR-076; 0: ux0:data/restv/nofmbatch */
+int rstv_scsp_fm_batch = 1; /* ADR-076; 0: ux0:data/saturn/nofmbatch */
 int rstv_scsp_batch_slots(int n)
 {
    int k, i;

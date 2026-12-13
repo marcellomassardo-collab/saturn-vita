@@ -63,7 +63,7 @@ static void *thread_entry(void *p)
 	sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), mask);
 	{ // ReST-V diag (ADR-222): every core thread opens the JIT VM domain at its start (the Ari64 crash hunt)
 		extern void rstv_jit_code_write_begin(void);
-		if (sceIoGetstat("ux0:data/restv/vmall", &(SceIoStat){0}) >= 0)
+		if (sceIoGetstat("ux0:data/saturn/vmall", &(SceIoStat){0}) >= 0)
 			rstv_jit_code_write_begin();
 	}
 	if (si->id == YAB_THREAD_RAX && rstv_rax_thread_cpu >= 4) { // ADR-196: on CPU0 / CPU1 where they are idle

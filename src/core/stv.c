@@ -366,6 +366,8 @@ static int btn_set(const char *romset)
 }
 int STVGameButtons(const char *romset)
 {
+	if (!strncmp(romset, "sat_", 4))
+		return 6;
 	const StvGame *g = find_game(romset);
 	const int i = btn_set(romset);
 	return i >= 0 ? s_btn_sets[i].buttons : g && g->info.buttons ? (int)g->info.buttons : 4;

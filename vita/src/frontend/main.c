@@ -1,6 +1,6 @@
 // ReST-V Vita frontend (M3: single thread, SH-2 interpreter)
 //
-// Game select: set name (e.g. sandor) in ux0:data/restv/game.txt. If missing, first supported set found in roms/.
+// Game select: set name (e.g. sandor) in ux0:data/saturn/game.txt. If missing, first supported set found in roms/.
 // Controls: d-pad = lever, ×○□△ = buttons 1-4, SELECT = coin, START = start,
 //       SELECT+START = menu, SELECT+L = quick save, SELECT+R = quick load (same as Reirem), L+R+START = quit
 #include <stdio.h>
@@ -46,7 +46,7 @@ void MappedMemoryWriteByteNocache(unsigned int addr, unsigned char val); // core
 #include "video/gx.h"
 #include "video/video.h"
 
-#define DATA_DIR "ux0:data/restv"
+#define DATA_DIR "ux0:data/saturn"
 #define ROM_DIR DATA_DIR "/roms"
 
 int _newlib_heap_size_user = 144 * 1024 * 1024; // cart 48MB + core. The rest is GPU memory blocks (textures, atlas about 50MB)
@@ -79,7 +79,7 @@ static char s_st_path[160];
 static volatile int s_st_pending;
 static SceUID s_writer_wake = -1;
 static int s_writer_ok; // the writer thread runs (ADR-218: else saves are written on the spot, never left pending)
-// ADR-090: the exit request file (ux0:data/restv/exit) is also checked by this thread. The main loop called sceIoGetstat every 120 frames
+// ADR-090: the exit request file (ux0:data/saturn/exit) is also checked by this thread. The main loop called sceIoGetstat every 120 frames
 // and stalled 0.5-1.8 s when that overlapped a card write (g2 f5820·f6060, underruns 85·320)
 static volatile int s_exit_req;
 static volatile int s_exit_next; // the exit file says "next": the game in the autostart file (in this process, ADR-211)
@@ -237,7 +237,7 @@ static int file_exists(const char *path)
 	return sceIoGetstat(path, &st) >= 0;
 }
 
-// Measurement (ux0:data/restv/coretest): how much a spinning thread gets on each core mask, and the thread pointer register
+// Measurement (ux0:data/saturn/coretest): how much a spinning thread gets on each core mask, and the thread pointer register
 static volatile unsigned s_ct_count, s_ct_tp;
 static int core_test_thread(SceSize args, void *argp)
 {
@@ -307,9 +307,10 @@ static void rstv_core_test(void)
 	}
 }
 
-// One-shot autostart request from measurement tools (ux0:data/restv/autostart = set name). Read and delete. If present, start that set without the menu
+// One-shot autostart request from measurement tools (ux0:data/saturn/autostart = set name). Read and delete. If present, start that set without the menu
 static int s_autostart;
-// Measurement auto input (ux0:data/restv/autoinput.txt): debug builds only, and only for a game the measurement tools
+#include "frontend/saturn_list.h"
+// Measurement auto input (ux0:data/saturn/autoinput.txt): debug builds only, and only for a game the measurement tools
 // started (autostart). The file is deleted once read, so a left-over file never presses keys in normal play (owner).
 static FILE *auto_input_open(void)
 {
@@ -327,7 +328,7 @@ static void auto_input_close(FILE *af)
 	}
 }
 // ADR-229: the app restarted itself to switch between the two SH-2 recompilers (each needs the code region):
-// ux0:data/restv/switchto = the set to start, without the list (not a measuring tool start: no auto input)
+// ux0:data/saturn/switchto = the set to start, without the list (not a measuring tool start: no auto input)
 static int s_switchto, s_relaunch_jit;
 static const char *pick_game(char *buf, int len)
 {
@@ -341,7 +342,7 @@ static const char *pick_game(char *buf, int len)
 			for (int i = 0; i < n; i++)
 				if (buf[i] == '\r' || buf[i] == '\n' || buf[i] == ' ')
 					buf[i] = 0;
-			if (STVFindGame(buf)) {
+			if (sat_find(buf)) {
 				s_switchto = 1;
 				return buf;
 			}
@@ -357,7 +358,7 @@ static const char *pick_game(char *buf, int len)
 			for (int i = 0; i < n; i++)
 				if (buf[i] == '\r' || buf[i] == '\n' || buf[i] == ' ')
 					buf[i] = 0;
-			if (STVFindGame(buf) || c2_is_game(buf)) {
+			if (sat_find(buf) || c2_is_game(buf)) {
 				s_autostart = 1;
 				return buf;
 			}
@@ -372,7 +373,7 @@ static const char *pick_game(char *buf, int len)
 			for (int i = 0; i < n; i++)
 				if (buf[i] == '\r' || buf[i] == '\n' || buf[i] == ' ')
 					buf[i] = 0;
-			if (STVFindGame(buf) || c2_is_game(buf))
+			if (sat_find(buf) || c2_is_game(buf))
 				return buf;
 		}
 	}
@@ -393,8 +394,14 @@ static const char *pick_game(char *buf, int len)
 static int s_test_frames; // frames left of the TEST switch press from the menu
 // ADR-241 Fast boot (a list option; before, a debug-only helper): up to frame 1300 the emulation runs flat out without
 // composing or presenting (the BIOS boot screens, run in full, only not shown), then normally. Debug builds:
-// ux0:data/restv/fastboot = that frame number (empty: 1300), also with the option off
+// ux0:data/saturn/fastboot = that frame number (empty: 1300), also with the option off
 int rstv_fastboot_until, rstv_fastboot_now;
+// automatic frame skip: a frame that starts late (the last ones took longer than the 60 Hz frame) is emulated but not drawn
+// nor presented, at most one in a row. Off by default; ux0:data/saturn/fskip turns it on. Counted for the performance line
+int rstv_fskip_now, rstv_fskip_on = 1;
+extern int rstv_hr_now;
+extern unsigned rstv_pollskip_n, rstv_pollskip_cyc, rstv_pres_lock_us, rstv_pres_gpu_us, rstv_pres_all_us, rstv_pres_draw_us, rstv_pres_end_us;
+unsigned rstv_fskip_n;
 int rstv_test_session;     // after the menu's TEST switch press: L = SERVICE (move), R = TEST (enter) in the BIOS test menu
 // (shown again every 2 s while the session lasts: the test menus have no help of their own for the Vita's keys)
 #define RSTV_TEST_HINT "Test menu: Up/Down or L = Service (move)   OK or R = Test (select)   START or coin: leave"
@@ -556,7 +563,7 @@ static void map_player(int pl, const SceCtrlData *pad, uint16_t *pp, uint8_t *sy
 	}
 }
 #ifdef RSTV_DEBUG_TOOLS
-// test: ux0:data/restv/padtest = "port lx ly rx ry buttons(hex) frames" lines: that port's raw read (before re_pad folds
+// test: ux0:data/saturn/padtest = "port lx ly rx ry buttons(hex) frames" lines: that port's raw read (before re_pad folds
 // a controller's buttons) for so many polls, one line after another; the game's input logged at each step's first frame
 static int pt_n, pt_at, pt_left, pt_new, pt_v[16][6], pt_f[16];
 int rstv_padtest(int port, SceCtrlData *d)
@@ -748,7 +755,7 @@ static void c2_loop(const char *game, const char *jit_msg)
 	sceIoMkdir(DATA_DIR "/state", 0777);
 	if (file_exists(DATA_DIR "/nofps"))
 		g_set.fps = 0;
-	// measurement tool auto input (ux0:data/restv/autoinput.txt: "frame coin|start|up|...|b4")
+	// measurement tool auto input (ux0:data/saturn/autoinput.txt: "frame coin|start|up|...|b4")
 	unsigned auto_frame[64];
 	uint8_t auto_bits[64], auto_p1[64];
 	int n_auto = 0;
@@ -766,7 +773,7 @@ static void c2_loop(const char *game, const char *jit_msg)
 		}
 		auto_input_close(af);
 	}
-	// capture for measurement: shot_<frame>_gpu.ppm for each frame number in ux0:data/restv/shot.txt (same name as ST-V, fetched by stshots.sh)
+	// capture for measurement: shot_<frame>_gpu.ppm for each frame number in ux0:data/saturn/shot.txt (same name as ST-V, fetched by stshots.sh)
 	unsigned shot_at[16];
 	int n_shot = 0;
 	{
@@ -943,7 +950,7 @@ static void c2_loop(const char *game, const char *jit_msg)
 }
 
 unsigned rstv_v1log_from, rstv_v1log_to;
-int rstv_v1log_n; // diag: VDP1 GPU list lines left to log (ux0:data/restv/v1log)
+int rstv_v1log_n; // diag: VDP1 GPU list lines left to log (ux0:data/saturn/v1log)
 // no screen off or auto suspend while the app runs, whatever it does (loading, menus, a long stall): the screen of a
 // device left on its own went off during unattended runs
 static int power_tick_thread(SceSize args, void *argp)
@@ -978,7 +985,7 @@ int main(int argc, char *argv[])
 		rstv_kctrl_init(restarted);
 	}
 	{ // ADR-218 (as ReSys12): CPU3 opened by the kernel helper where its code is known, unless a plugin or an earlier run
-	  // already has, or ux0:data/restv/nocpu3 turns that off (the way out if the hook misbehaves). Threads meant for CPU3
+	  // already has, or ux0:data/saturn/nocpu3 turns that off (the way out if the hook misbehaves). Threads meant for CPU3
 	  // go to the open cores when it stays closed (rstv_cpu3_mask)
 		const int open = rstv_cpu3_usable(), off = file_exists(DATA_DIR "/nocpu3");
 		if (!off)
@@ -1031,7 +1038,7 @@ int main(int argc, char *argv[])
 	rstv_settings_load();
 	// input engine (setting): RePad = the Bluetooth controller plugin from the app, unless it already runs (ur0:tai, or
 	// another Re app); Native = whatever the system has
-	g_set.input_engine = re_pad_engine_init(g_set.input_engine, "ux0:app/RSTV00001/module/repad.skprx"); // (the kernel cannot open app0:)
+	g_set.input_engine = re_pad_engine_init(g_set.input_engine, "ux0:app/SATV00001/module/repad.skprx"); // (the kernel cannot open app0:)
 	RSTV_LOG("input engine: %s, RePad %s", re_pad_engine_name(g_set.input_engine), re_pad_plugin() ? "running" : "not running");
 	rstv_settings_apply_video();
 	const char *game = pick_game(game_buf, sizeof(game_buf));
@@ -1080,7 +1087,7 @@ next_game:
 			s_jit_kind = k;
 	}
 	if (!c2_is_game(game)) { // owner: the loading screen at once when a game is picked (the rest below waited before it)
-		const StvGameInfo *gi = STVFindGame(game);
+		const StvGameInfo *gi = sat_find(game);
 		rstv_loading_title(gi && gi->name ? gi->name : game);
 		rstv_loading_progress(0);
 	}
@@ -1104,22 +1111,29 @@ next_game:
 		goto out;
 	}
 	{
-		const StvGameInfo *gi = STVFindGame(game);
+		const StvGameInfo *gi = sat_find(game);
 		rstv_menu_init(game, gi && gi->name ? gi->name : game, STVGameButtons(game));
 	}
-	// SH-2 core: interpreter if ux0:data/restv/interp exists, else recompiler
+	// SH-2 core: interpreter if ux0:data/saturn/interp exists, else recompiler
 	const int use_dynarec = !file_exists(DATA_DIR "/interp");
 	// Section timing (ADR-075): only frame and section level by default. The clock called per HLE, nested run, sample and quad (sceKernelGetProcessTimeWide,
 	// about 0.5us per call) only with proffine: thousands of calls per frame in 3D scenes, 1-1.5ms. noprof turns all of it off
 	if (file_exists(DATA_DIR "/noprof"))
 		rstv_prof_clock = NULL;
-	// SH-2 and other fine timing (inside loops) only when ux0:data/restv/proffine exists
+	// SH-2 and other fine timing (inside loops) only when ux0:data/saturn/proffine exists
 	rstv_prof_fine = file_exists(DATA_DIR "/proffine");
+	{ extern int rstv_pollskip_on; rstv_pollskip_on = !file_exists(DATA_DIR "/nopollskip"); }
+	{ extern int rstv_pollcnt_on; rstv_pollcnt_on = !file_exists(DATA_DIR "/nopollcnt"); } // poll loops with a turn counter (DoA)
+	{ extern int rstv_pollcnt_add; rstv_pollcnt_add = file_exists(DATA_DIR "/pollcntadd"); } // (skipped turns added to the counter: VF2 stalled)
+	{ extern int rstv_pollcall_on; rstv_pollcall_on = file_exists(DATA_DIR "/pollcall"); } // poll loops calling a function: off (12/12: Panzer 42 -> 24-29 fps, VF2 slower)
+	{ extern int rstv_pollauto_on; rstv_pollauto_on = !file_exists(DATA_DIR "/nopollauto"); } // automatic poll loops
+	{ extern int rstv_audio_stretch_on; rstv_audio_stretch_on = !file_exists(DATA_DIR "/nostretch"); }
+	rstv_fskip_on = file_exists(DATA_DIR "/fskip"); // (off by default: VF2 gained ~1 fps, the time is in the SH-2s)
 	{ extern int rstv_prof_slice; rstv_prof_slice = file_exists(DATA_DIR "/profslice"); } // SH-2 slice times only
 	{
 		extern int rstv_chain_prof; // ADR-135: block chaining with the sampler's block PC and the chain count
 		rstv_chain_prof = rstv_prof_fine || file_exists(DATA_DIR "/sampler");
-		// ADR-136: slave SH-2 on its own thread (CPU2) when ux0:data/restv/slaveasync exists; its content: slices of lag
+		// ADR-136: slave SH-2 on its own thread (CPU2) when ux0:data/saturn/slaveasync exists; its content: slices of lag
 		extern int rstv_slave_cfg, rstv_slave_lead;
 		FILE *sf = fopen(DATA_DIR "/slaveasync", "r");
 		if (sf) {
@@ -1133,7 +1147,7 @@ next_game:
 			rstv_slave_cfg = 1;
 		}
 	}
-	{ // diag: VDP1 GPU list / FBCR lines for frames "from to" in ux0:data/restv/v1log
+	{ // diag: VDP1 GPU list / FBCR lines for frames "from to" in ux0:data/saturn/v1log
 		extern int rstv_v1log_n;
 		FILE *lf = fopen(DATA_DIR "/v1log", "r");
 		if (lf) {
@@ -1143,21 +1157,23 @@ next_game:
 		}
 	}
 	{ extern int rstv_v1_fullsnap; rstv_v1_fullsnap = file_exists(DATA_DIR "/v1full"); }
-	// VDP1 drawing helper thread (CPU2). Disabled if ux0:data/restv/novdp1thr exists
+	// VDP1 drawing helper thread (CPU2). Disabled if ux0:data/saturn/novdp1thr exists
 	extern int rstv_vdp1_thread;
 	rstv_vdp1_thread = !file_exists(DATA_DIR "/novdp1thr");
-	// sound runs one frame behind (overlapped with SH-2). Disabled if ux0:data/restv/nosndlag exists
+	// sound runs one frame behind (overlapped with SH-2). Disabled if ux0:data/saturn/nosndlag exists
 	extern int rstv_scsp_lag;
 	rstv_scsp_lag = !file_exists(DATA_DIR "/nosndlag");
-	{ // ADR-158: SCSP DSP on CPU3, one batch behind the slots (ux0:data/restv/nodspthr = on the sound thread)
+	{ // ADR-158: SCSP DSP on CPU3, one batch behind the slots (ux0:data/saturn/nodspthr = on the sound thread)
 		extern int rstv_scsp_dsp_thread;
-		// ADR-218: only with CPU3 open (else on the sound thread as before; ux0:data/restv/dspcpu2 = a thread on CPU2)
-		rstv_scsp_dsp_thread = !file_exists(DATA_DIR "/nodspthr") && (rstv_cpu3_usable() || file_exists(DATA_DIR "/dspcpu2"));
+		// ADR-218: only with CPU3 open (else on the sound thread as before; ux0:data/saturn/dspcpu2 = a thread on CPU2)
+		// 12/12: off by default (ux0:data/saturn/dspthr turns it on): with it DoA stalled for 0.3-0.4 s at times (0 audio
+		// underruns without it, DoA 59 fps throughout; VF2, Panzer and Sonic R the same or better)
+		rstv_scsp_dsp_thread = file_exists(DATA_DIR "/dspthr") && (rstv_cpu3_usable() || file_exists(DATA_DIR "/dspcpu2"));
 	}
-	// run the 9 decilines before HBlankIN as one SH-2 slice (1/5 the calls). Disabled if ux0:data/restv/nomerge exists
+	// run the 9 decilines before HBlankIN as one SH-2 slice (1/5 the calls). Disabled if ux0:data/saturn/nomerge exists
 	extern int rstv_deciline_merge;
 	rstv_deciline_merge = !file_exists(DATA_DIR "/nomerge");
-	// recompiler fast memory functions for high-speed RAM (ADR-017). Disabled if ux0:data/restv/nomemfast exists
+	// recompiler fast memory functions for high-speed RAM (ADR-017). Disabled if ux0:data/saturn/nomemfast exists
 	extern int rstv_memfast;
 	rstv_memfast = !file_exists(DATA_DIR "/nomemfast");
 	{ extern int rstv_cpy8_on; rstv_cpy8_on = file_exists(DATA_DIR "/hle220") ? 7 : 0; } // ADR-231: the ADR-220 native loops (test only)
@@ -1177,7 +1193,7 @@ next_game:
 		}
 	}
 #endif
-	{ // diag: ux0:data/restv/pctrap = hex PC of a master block to log registers at (DynarecSh2.cpp)
+	{ // diag: ux0:data/saturn/pctrap = hex PC of a master block to log registers at (DynarecSh2.cpp)
 		extern u32 rstv_dev_trap;
 		FILE *tf = fopen(DATA_DIR "/pctrap", "r");
 		if (tf) {
@@ -1196,13 +1212,13 @@ next_game:
 			fclose(tf);
 		}
 	}
-	// recompiler block chaining (ADR-018). Disabled if ux0:data/restv/nochain exists
-	// SCU DMA completes instantly (ux0:data/restv/dmainstant, experimental)
+	// recompiler block chaining (ADR-018). Disabled if ux0:data/saturn/nochain exists
+	// SCU DMA completes instantly (ux0:data/saturn/dmainstant, experimental)
 	extern int rstv_dma_instant;
 	rstv_dma_instant = file_exists(DATA_DIR "/dmainstant");
 	extern int rstv_v1_force_cpu;
 	rstv_v1_force_cpu = file_exists(DATA_DIR "/v1cpu"); // diag: VDP1 on the CPU (reference for the GPU renderer)
-	{ // diag: ux0:data/restv/v1skip = bit mask of VDP1 GPU item kinds to leave out (1 tex, 2 poly, 4 erase, 8 line)
+	{ // diag: ux0:data/saturn/v1skip = bit mask of VDP1 GPU item kinds to leave out (1 tex, 2 poly, 4 erase, 8 line)
 		extern int v1gpu_skip_kinds;
 		FILE *kf = fopen(DATA_DIR "/v1skip", "r");
 		if (kf) { if (fscanf(kf, "%d", &v1gpu_skip_kinds) != 1) v1gpu_skip_kinds = 0; fclose(kf); }
@@ -1228,7 +1244,7 @@ next_game:
 	{
 		// ADR-095: loading screen (same bar as Reirem). The ROM loader reports progress per blob
 		extern void (*rstv_load_progress)(int permille);
-		const StvGameInfo *gi = STVFindGame(game);
+		const StvGameInfo *gi = sat_find(game);
 		rstv_loading_title(gi && gi->name ? gi->name : game);
 		rstv_load_progress = load_rom_progress;
 		extern void (*rstv_load_tick)(void);
@@ -1251,23 +1267,23 @@ next_game:
 		goto out;
 	}
 	RSTV_LOG("init %.2fs", (rstv_time_us() - t_init) / 1e6);
-	// EEPROM (game settings, records): load ux0:data/restv/nvram/<set>.nv if present; save every 10 s when changed and on exit
+	// EEPROM (game settings, records): load ux0:data/saturn/nvram/<set>.nv if present; save every 10 s when changed and on exit
 	char nv_path[128];
 	snprintf(nv_path, sizeof(nv_path), DATA_DIR "/nvram/%s.nv", game);
 	sceIoMkdir(DATA_DIR "/nvram", 0777);
 	RSTV_LOG("eeprom %s: %s", nv_path, eeprom_load(nv_path) == 0 ? "loaded" : "default");
-	// disable idle loop hack (ux0:data/restv/noidle, debug)
+	// disable idle loop hack (ux0:data/saturn/noidle, debug)
 	if (file_exists(DATA_DIR "/noidle"))
 		STVSetIdleHacks(0);
-	// open/close the JIT memory VM domain per block (ux0:data/restv/novmopen; default keeps it open, ADR-043)
+	// open/close the JIT memory VM domain per block (ux0:data/saturn/novmopen; default keeps it open, ADR-043)
 	if (file_exists(DATA_DIR "/novmopen")) {
 		extern int rstv_jit_keep_open;
 		rstv_jit_keep_open = 0;
 	}
 	if (file_exists(DATA_DIR "/spike17"))
 		s_spike_us = 17000;
-	// ADR-175: RAX DSP block compiler, opt-in while it is being checked on the device (ux0:data/restv/raxjit)
-	{ // ADR-177 RAX block compiler (on by default): ux0:data/restv/raxjit holds 0 = off, 1 = copy blocks only, 2 = on
+	// ADR-175: RAX DSP block compiler, opt-in while it is being checked on the device (ux0:data/saturn/raxjit)
+	{ // ADR-177 RAX block compiler (on by default): ux0:data/saturn/raxjit holds 0 = off, 1 = copy blocks only, 2 = on
 		SceUID jf = sceIoOpen(DATA_DIR "/raxjit", SCE_O_RDONLY, 0);
 		if (jf >= 0) {
 			char c = 0;
@@ -1283,10 +1299,16 @@ next_game:
 	{ extern int rstv_rax_late_ev; rstv_rax_late_ev = !file_exists(DATA_DIR "/raxexactev"); } // diag A/B (ADR-203)
 	{ extern int rstv_dmac_slowlog; rstv_dmac_slowlog = file_exists(DATA_DIR "/dmaclog"); } // diag: slow on-chip DMA runs (ADR-207)
 #ifdef RSTV_DYNAREC
+	{ // kinds of native routines left off (ux0:data/saturn/hleoff: hex bit mask of RSTV_HLE_*)
+		extern unsigned long long rstv_hle_off_mask;
+		FILE *hf = fopen(DATA_DIR "/hleoff", "r");
+		rstv_hle_off_mask = 0;
+		if (hf) { if (fscanf(hf, "%llx", &rstv_hle_off_mask) != 1) rstv_hle_off_mask = 0; fclose(hf); }
+	}
 	{ extern int rstv_hle_redetect; rstv_hle_redetect = !file_exists(DATA_DIR "/noredetect"); } // diag (ADR-198)
 	{ extern int rstv_lzb_off; rstv_lzb_off = file_exists(DATA_DIR "/nolzb"); } // diag (ADR-198)
 #endif
-	{ // diag: ux0:data/restv/raxprio = the board thread's priority relative to the default (raxthr 4)
+	{ // diag: ux0:data/saturn/raxprio = the board thread's priority relative to the default (raxthr 4)
 		FILE *pf = fopen(DATA_DIR "/raxprio", "r");
 		if (pf) {
 			extern int rstv_rax_thread_prio;
@@ -1295,7 +1317,7 @@ next_game:
 			fclose(pf);
 		}
 	}
-	{ // diag: ux0:data/restv/raxlag = frames the RAX board runs behind (1-8, default 2)
+	{ // diag: ux0:data/saturn/raxlag = frames the RAX board runs behind (1-8, default 2)
 		FILE *pf = fopen(DATA_DIR "/raxlag", "r");
 		if (pf) {
 			extern int rstv_rax_lag;
@@ -1305,7 +1327,7 @@ next_game:
 			fclose(pf);
 		}
 	}
-	{ // ADR-176 (check): ux0:data/restv/raxthr = 2 or 3 runs the RAX board on its own thread on that CPU
+	{ // ADR-176 (check): ux0:data/saturn/raxthr = 2 or 3 runs the RAX board on its own thread on that CPU
 		SceUID tf = sceIoOpen(DATA_DIR "/raxthr", SCE_O_RDONLY, 0);
 		if (tf >= 0) {
 			char c = 0;
@@ -1319,28 +1341,28 @@ next_game:
 		extern void rstv_rax_bench(void);
 		rstv_rax_bench();
 	}
-	// disable native execution of game C library routines (ux0:data/restv/nohle, ADR-045)
+	// disable native execution of game C library routines (ux0:data/saturn/nohle, ADR-045)
 	if (file_exists(DATA_DIR "/nohle")) {
 		extern int rstv_hle_on;
 		rstv_hle_on = 0;
 	}
-	// disable idle PC sleep (ux0:data/restv/nosleep, ADR-050)
+	// disable idle PC sleep (ux0:data/saturn/nosleep, ADR-050)
 	if (file_exists(DATA_DIR "/nosleep")) {
 		extern int rstv_sleep_max;
 		rstv_sleep_max = 0;
 	}
-	// enable direct block linking (ux0:data/restv/link, ADR-048 experiment)
+	// enable direct block linking (ux0:data/saturn/link, ADR-048 experiment)
 	if (file_exists(DATA_DIR "/link")) {
 		extern int rstv_link_on;
 		rstv_link_on = 1;
 	}
-	// disable interpreting new blocks for their first 2 runs (ux0:data/restv/notier, ADR-044)
+	// disable interpreting new blocks for their first 2 runs (ux0:data/saturn/notier, ADR-044)
 	if (file_exists(DATA_DIR "/notier")) {
 		extern int rstv_tier_n;
 		rstv_tier_n = 0;
 	}
 	{
-		// experiment: the number in ux0:data/restv/tier = times to interpret before compiling (default 2)
+		// experiment: the number in ux0:data/saturn/tier = times to interpret before compiling (default 2)
 		FILE *tf = fopen(DATA_DIR "/tier", "r");
 		int tn = 0;
 		if (tf && fscanf(tf, "%d", &tn) == 1 && tn >= 0 && tn <= 250) {
@@ -1351,12 +1373,12 @@ next_game:
 		if (tf)
 			fclose(tf);
 	}
-	// disable the once-per-frame hack for per-line polling functions (ux0:data/restv/noonce, ADR-042)
+	// disable the once-per-frame hack for per-line polling functions (ux0:data/saturn/noonce, ADR-042)
 	if (file_exists(DATA_DIR "/noonce")) {
 		extern u32 rstv_once_fn;
 		rstv_once_fn = 0;
 	}
-	// GPU compose (ADR-011). CPU compose only if ux0:data/restv/cpucompose exists
+	// GPU compose (ADR-011). CPU compose only if ux0:data/saturn/cpucompose exists
 	{
 		extern int rstv_probe_on;
 		rstv_probe_on = file_exists(DATA_DIR "/probe"); // measurement: per-section times on spike lines
@@ -1375,7 +1397,7 @@ next_game:
 	uint32_t fb_from = 0;
 	char fb_title[128];
 	{
-		const StvGameInfo *gi = STVFindGame(game);
+		const StvGameInfo *gi = sat_find(game);
 		snprintf(fb_title, sizeof(fb_title), "%s - BIOS boot (Fast boot)", gi && gi->name ? gi->name : game);
 	}
 	if (rstv_fastboot_until > 0) {
@@ -1403,7 +1425,7 @@ next_game:
 	write_text_file(perf_path, rstv_memfast ? ", mem: fast" : ", mem: c", 1);
 	write_text_file(perf_path, rstv_chain_on ? ", chain: on" : ", chain: off", 1);
 	write_text_file(perf_path, !rstv_prof_clock ? ", prof: off\n" : rstv_prof_fine ? ", prof: fine\n" : ", prof: coarse\n", 1);
-	// FPS display at top left (disabled if ux0:data/restv/nofps exists)
+	// FPS display at top left (disabled if ux0:data/saturn/nofps exists)
 	if (file_exists(DATA_DIR "/nofps"))
 		g_set.fps = 0;
 	double osd_fps = 0.0;
@@ -1411,7 +1433,7 @@ next_game:
 	uint8_t auto_bits[64], auto_p1[64];
 	int n_auto = 0;
 	unsigned mash_from = 0;
-	// Test memory pin (ux0:data/restv/poke.txt: "addr value" in hex, one byte per line written every frame; e.g. thuntk lives
+	// Test memory pin (ux0:data/saturn/poke.txt: "addr value" in hex, one byte per line written every frame; e.g. thuntk lives
 	// 0604E600 3 lets the MASH free run reach the end). Does nothing if the file is missing
 	unsigned poke_addr[16];
 	unsigned char poke_val[16];
@@ -1447,9 +1469,9 @@ next_game:
 		}
 		auto_input_close(af);
 	}
-	// Save state: ux0:data/restv/state/<set>.yss. L+START saves immediately, holding R+START for 1 s loads.
-	// Measurement: if ux0:data/restv/loadstate exists (content = frame number, after BIOS boot), auto-load at that frame and
-	// skip auto input. If ux0:data/restv/savestate exists ("frame [name] frame [name] ...", up to 8),
+	// Save state: ux0:data/saturn/state/<set>.yss. L+START saves immediately, holding R+START for 1 s loads.
+	// Measurement: if ux0:data/saturn/loadstate exists (content = frame number, after BIOS boot), auto-load at that frame and
+	// skip auto input. If ux0:data/saturn/savestate exists ("frame [name] frame [name] ...", up to 8),
 	// save to state/<name>.yss (<set>.yss if no name) at each of those frames.
 	char state_path[128], load_path[128]; // saves always go to <set>.yss, loads can take a name
 	snprintf(state_path, sizeof(state_path), DATA_DIR "/state/%s.yss", game);
@@ -1486,7 +1508,7 @@ next_game:
 			fclose(sf);
 		}
 	}
-	// sampling profiler (only when ux0:data/restv/sampler exists)
+	// sampling profiler (only when ux0:data/saturn/sampler exists)
 	const int use_sampler = file_exists(DATA_DIR "/sampler");
 	writer_start(); // exit request check (ADR-090)
 	if (use_sampler) {
@@ -1594,7 +1616,7 @@ next_game:
 		uint16_t p1, p2;
 		uint8_t sys;
 		map_input(&p1, &p2, &sys, frame);
-		// auto input (measurement): press for 6 frames on each "frame coin|start" line of ux0:data/restv/autoinput.txt
+		// auto input (measurement): press for 6 frames on each "frame coin|start" line of ux0:data/saturn/autoinput.txt
 		for (int a = 0; a < n_auto; a++)
 			if (frame + 1 >= auto_frame[a] && frame + 1 < auto_frame[a] + 6) {
 				sys |= auto_bits[a];
@@ -1648,12 +1670,27 @@ next_game:
 			else if (fb_at == (uint32_t)rstv_fastboot_until)
 				rstv_loading_done();
 		}
+		{ // automatic frame skip (see rstv_fskip_now): the lag is how far the frames are behind the 60 Hz clock
+			static uint64_t s_fs_last;
+			static int64_t s_fs_lag;
+			const uint64_t now = rstv_time_us();
+			if (s_fs_last) {
+				s_fs_lag += (int64_t)(now - s_fs_last) - 16683;
+				if (s_fs_lag < -8000) s_fs_lag = -8000;   // ahead (vsync waits): no credit kept
+				if (s_fs_lag > 100000) s_fs_lag = 100000; // (a long stall: catch up a little, not forever)
+			}
+			s_fs_last = now;
+			const int was = rstv_fskip_now;
+			rstv_fskip_now = rstv_fskip_on && !rstv_fastboot_now && !was && s_fs_lag > 4000;
+			if (rstv_fskip_now)
+				rstv_fskip_n++;
+		}
 		rstv_emu_run_frame(p1, p2, sys);
 		for (int k = 0; k < n_poke; k++)
 			MappedMemoryWriteByteNocache(poke_addr[k], poke_val[k]);
 		rstv_act = 9;
 		uint64_t dt = rstv_time_us() - t0;
-		if (dt > s_spike_us) // late frame diagnostics (default 25ms, 17ms if ux0:data/restv/spike17)
+		if (dt > s_spike_us) // late frame diagnostics (default 25ms, 17ms if ux0:data/saturn/spike17)
 			RSTV_LOG("spike f%u emu %.1fms comp %u (open %u emit %u sync %u us) dsp %u dma %u cyc %uk %uk tier %u", frame, dt / 1000.0,
 				rstv_dyn_compile - sp_comp, rstv_comp_us[0] - sp_c0, rstv_comp_us[1] - sp_c1, rstv_comp_us[2] - sp_c2,
 				rstv_dsp_insns - sp_dsp, rstv_dma_units - sp_dma, (rstv_dyn_cyc[0] - sp_cm) / 1000, (rstv_dyn_cyc[1] - sp_cs) / 1000,
@@ -1732,7 +1769,7 @@ next_game:
 		}
 
 		uint64_t tp0 = rstv_time_us();
-		if (!rstv_fastboot_now)
+		if (!rstv_fastboot_now && !rstv_fskip_now)
 			rstv_video_present();
 		uint64_t tp = rstv_time_us() - tp0;
 		pres_sum += tp;
@@ -1751,8 +1788,22 @@ next_game:
 		}
 
 		++frame;
+		{ // debug: ux0:data/saturn/memdump holds a frame number; the high work RAM is written to hwram.bin at that frame
+			static int s_md = -2;
+			if (s_md == -2) {
+				s_md = -1;
+				FILE *mf = fopen(DATA_DIR "/memdump", "r");
+				if (mf) { if (fscanf(mf, "%d", &s_md) != 1) s_md = -1; fclose(mf); }
+			}
+			if (s_md > 0 && frame == (uint32_t)s_md) {
+				extern u8 *HighWram;
+				FILE *mf = fopen(DATA_DIR "/hwram.bin", "wb");
+				if (mf) { fwrite(HighWram, 1, 0x100000, mf); fclose(mf); }
+				s_md = -1;
+			}
+		}
 		{
-			// debug: if ux0:data/restv/strace exists, dump the slave block address log to a file at frame 1500
+			// debug: if ux0:data/saturn/strace exists, dump the slave block address log to a file at frame 1500
 			extern u32 rstv_strace[1024];
 			extern unsigned rstv_strace_n;
 			extern int rstv_strace_on;
@@ -1800,6 +1851,33 @@ next_game:
 			char line[4096];
 			int w, h;
 			osd_fps = 60.0 * 1e6 / (double)(now - win_start);
+			{ // automatic resolution (gvdp2.c): double while the GPU keeps up, native when the frames wait for it. Below full speed
+				// with the frame's swap waiting > 2 ms (the display queue full of frames the GPU has not finished) for 2 windows: native.
+				// Back to double after retry_s at full speed; a double that falls again within 5 s doubles retry_s (up to 128 s)
+				extern int rstv_hr_want, rstv_hr_now, rstv_hr_fixed;
+				extern unsigned rstv_pres_win_us;
+				static int bad, retry_s = 8;
+				static uint64_t next_try, raised_at;
+				const double wait_ms = rstv_pres_win_us / 60000.0;
+				rstv_pres_win_us = 0;
+				if (!rstv_hr_fixed && !rstv_fastboot_now) {
+					if (rstv_hr_now == 2 && rstv_hr_want == 2) {
+						bad = osd_fps < 54.0 && wait_ms > 3.0 ? bad + 1 : 0; // (near 60 the vsync wait looks the same: 2D games at 57-59 went native)
+						if (bad >= 2) {
+							rstv_hr_want = 1;
+							bad = 0;
+							if (raised_at && now - raised_at < 5000000u)
+								retry_s = retry_s < 128 ? retry_s * 2 : 128;
+							else
+								retry_s = 8;
+							next_try = now + (uint64_t)retry_s * 1000000u;
+						}
+					} else if (rstv_hr_now == 1 && rstv_hr_want == 1 && osd_fps >= 58.5 && now >= next_try) {
+						rstv_hr_want = 2;
+						raised_at = now;
+					}
+				}
+			}
 			rstv_emu_screen_size(&w, &h);
 			rstv_audio_stats as;
 			rstv_audio_get_stats(&as);
@@ -1899,6 +1977,16 @@ next_game:
 							snprintf(line + n, sizeof(line) - n, " why %x hooks %d nest %u %.2fms icap %.2fms items %u %u rechk %u ndisp %u%c", rstv_hle_why, rstv_hle_n, rstv_nested_n / 60,
 								rstv_nested_us / 60000.0, rstv_icap_us / 60000.0, rstv_hle_items[0] / 60, rstv_hle_items[3] / 60,
 								rstv_hle_items[7] / 60, rstv_hle_items[6] / 60, 10);
+							{ // the native routines found (pc:kind)
+								extern RstvHleHook rstv_hle[];
+								n = strlen(line);
+								if (n > 0 && line[n - 1] == 10)
+									n--;
+								n += snprintf(line + n, sizeof(line) - n, " hl");
+								for (int k = 0; k < rstv_hle_n && n < (int)sizeof(line) - 24; k++)
+									n += snprintf(line + n, sizeof(line) - n, " %08x:%d", (unsigned)rstv_hle[k].pc, rstv_hle[k].kind);
+								snprintf(line + n, sizeof(line) - n, "%c", 10);
+							}
 							memset(rstv_hle_items, 0, sizeof(rstv_hle_items));
 							rstv_nested_us = rstv_nested_n = rstv_icap_us = 0;
 						}
@@ -1910,7 +1998,7 @@ next_game:
 					rstv_dyn_exec = rstv_dyn_compile = rstv_dyn_chain = 0;
 					rstv_dyn_cyc[0] = rstv_dyn_cyc[1] = 0;
 					{
-						// diagnostics: layer config (default NBG1 = Titan 2; Titan number in ux0:data/restv/diaglayer: 3 NBG0 2 NBG1 1 NBG2 0 NBG3)
+						// diagnostics: layer config (default NBG1 = Titan 2; Titan number in ux0:data/saturn/diaglayer: 3 NBG0 2 NBG1 1 NBG2 0 NBG3)
 						extern RstvLayerCapture rstv_layer_capture[6];
 						static int diag_l = -1;
 						if (diag_l < 0) {
@@ -1961,7 +2049,7 @@ next_game:
 					extern unsigned rstv_dma_units;
 					n = strlen(line);
 					if (n > 0 && line[n - 1] == '\n')
-						snprintf(line + n - 1, sizeof(line) - n + 1, " | dma %u\n", rstv_dma_units / 60);
+						snprintf(line + n - 1, sizeof(line) - n + 1, " | dma %u | fskip %u str %.2f poll %u %uk hr %d pres lock %.1f gpu %.1f all %.1f draw %.1f end %.1f\n", rstv_dma_units / 60, rstv_fskip_n, as.stretch_q8 / 256.0, rstv_pollskip_n / 60, rstv_pollskip_cyc / 60000, rstv_hr_now, rstv_pres_lock_us / 60000.0, rstv_pres_gpu_us / 60000.0, rstv_pres_all_us / 60000.0, rstv_pres_draw_us / 60000.0, rstv_pres_end_us / 60000.0), rstv_pres_draw_us = rstv_pres_end_us = 0, rstv_pres_lock_us = rstv_pres_gpu_us = rstv_pres_all_us = 0, rstv_pollskip_n = rstv_pollskip_cyc = 0, rstv_fskip_n = 0;
 					rstv_dma_units = 0;
 					{
 						// ADR-136: slave SH-2 thread (ms/frame): its busy time, main waiting for it, I/O lock waits; wakes/frame
@@ -1972,6 +2060,13 @@ next_game:
 							snprintf(line + n - 1, sizeof(line) - n + 1, " | slv busy %.1f wait %.1f lock %.1f wakes %u\n", rstv_slave_busy_us / 60000.0,
 								rstv_slave_wait_us / 60000.0, rstv_slave_lockwait_us / 60000.0, rstv_slave_wakes / 60);
 						rstv_slave_busy_us = rstv_slave_wait_us = rstv_slave_lockwait_us = rstv_slave_wakes = 0;
+						n = strlen(line);
+						if (rstv_slave_on && n > 0 && line[n - 1] == '\n' && n < (int)sizeof(line) - 200) {
+							extern void rstv_slave_debug(char *out, int size);
+							char lk[400];
+							rstv_slave_debug(lk, sizeof(lk));
+							snprintf(line + n - 1, sizeof(line) - n + 1, " | lk%s\n", lk);
+						}
 					}
 				}
 				memset(rstv_v1s_n, 0, sizeof(rstv_v1s_n));

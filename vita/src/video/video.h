@@ -63,9 +63,9 @@ uint8_t *rstv_video_load_bg(int *w, int *h);
 // ADR-126 (Reirem Display): scanline type 0~5 (off, CRT smooth, CRT sharp, every 2/3/4 pixels), strength 0~2,
 // border 0 = black, 1 = artwork (solid if missing), 2 = solid, solid color index 0~5
 void rstv_video_set_style(int scan_type, int scan_strength, int border, int border_color);
-// border artwork: ux0:data/restv/artwork/<set>.png (.jpg, .bmp), else parent. set NULL removes it
+// border artwork: ux0:data/saturn/artwork/<set>.png (.jpg, .bmp), else parent. set NULL removes it
 void rstv_video_set_art(const char *set, const char *parent);
-// ADR-238: the game's marquee (ux0:data/restv/marquees/<set>.png|jpg, else the parent's) for Border = Marquee
+// ADR-238: the game's marquee (ux0:data/saturn/marquees/<set>.png|jpg, else the parent's) for Border = Marquee
 void rstv_video_set_marquee(const char *set, const char *parent);
 // ADR-239: the list fades away over a video preview (0 shown .. 1 gone)
 void rstv_video_set_ui_hide(float h);

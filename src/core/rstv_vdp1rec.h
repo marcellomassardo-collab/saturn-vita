@@ -13,6 +13,7 @@ enum { RSTV_V1_TEX, RSTV_V1_POLY, RSTV_V1_ERASE, RSTV_V1_LINE }; /* LINE: x/y[0.
 
 typedef struct {
 	u8 kind;
+	u8 snap;           /* reads the framebuffer: the copy of it must be taken again before this item */
 	u8 axis;           /* axis-aligned (normal/scaled sprite or rectangle) */
 	s16 x[4], y[4];    /* framebuffer coordinates: 0 tl, 1 tr, 2 bl, 3 br (VDP1 vertex order A, B, D, C) */
 	u16 pmod, colr, srca, size, ctrl;
@@ -36,8 +37,8 @@ extern unsigned rstv_v1_gpu_frames, rstv_v1_cpu_frames, rstv_v1_why; /* statisti
    bit 1 = double interlace drawn at half height (draw y * 0.5), bit 2 = 8-bit pixels (values & 0xFF) */
 extern int rstv_v1list_fmt;
 /* ADR-115: frontend draws shadow / half luminance / half transparency (CMDPMOD & 7 = 1..3) on the GPU; at most
-   RSTV_V1_CC_MAX such commands a frame (rstv_v1_ccn counts them while recording) */
-#define RSTV_V1_CC_MAX 8
+   RSTV_V1_CC_MAX copies of the framebuffer a frame (rstv_v1_ccn counts them while recording) */
+#define RSTV_V1_CC_MAX 24
 extern int rstv_v1_cc_ok, rstv_v1_ccn;
 
 #endif

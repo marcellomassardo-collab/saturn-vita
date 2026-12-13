@@ -1,7 +1,7 @@
 // ADR-209: update check and install. At start a thread asks the GitHub API for the releases of Reyanon/ReST-V; the
 // full releases newer than this build give the notes shown in the game list (Update / Close / Skip this version). An
 // update downloads the release's package (the zip with the VPK, or a VPK), unpacks the VPK's files to
-// ux0:data/restv/update/files and exits; the kernel helper copies them into the app folder once the app is gone (no
+// ux0:data/saturn/update/files and exits; the kernel helper copies them into the app folder once the app is gone (no
 // process can write the folder of a running app); the owner starts it again.
 #include "frontend/update.h"
 
@@ -36,7 +36,7 @@
 #include "platform/cpu3.h"
 extern int rstv_kctrl_ready(void);
 
-#define DATA_DIR "ux0:data/restv"
+#define DATA_DIR "ux0:data/saturn"
 #define UPD_DIR DATA_DIR "/update"
 #define SKIP_PATH DATA_DIR "/update_skip.txt"
 #define API_URL "https://api.github.com/repos/Reyanon/ReST-V/releases?per_page=30"
@@ -47,7 +47,7 @@ static volatile int s_state;       // ADR-213: RSTV_UPD_*
 static int s_manual;               // asked from the options: a skipped version is offered too
 static char s_tag[32], s_url[512]; // its tag and package URL
 static char *s_notes;              // notes of the newer releases
-static char s_cur[32];             // this build's version (or ux0:data/restv/updtest, a test)
+static char s_cur[32];             // this build's version (or ux0:data/saturn/updtest, a test)
 static char s_api[256] = API_URL;  // (test: updtest "api=URL")
 static char s_dl_test[256];        // (test: updtest "dl=URL", the package URL)
 int rstv_update_auto;              // test: "updtest" = "vX.Y.Z auto" picks Update by itself
@@ -520,7 +520,7 @@ void rstv_update_check_start(void)
 		rmtree(UPD_DIR); // (an install done or given up)
 	const int test = sceIoGetstat(DATA_DIR "/updtest", &st) >= 0;
 	if ((!test && sceIoGetstat(DATA_DIR "/autostart", &st) >= 0) || sceIoGetstat(DATA_DIR "/noupdate", &st) >= 0)
-		return; // (measuring tools, except a test; ux0:data/restv/noupdate turns the check off)
+		return; // (measuring tools, except a test; ux0:data/saturn/noupdate turns the check off)
 	snprintf(s_cur, sizeof(s_cur), "%s", RSTV_VERSION);
 	FILE *tf = fopen(DATA_DIR "/updtest", "r"); // test: pretend to be this version
 	if (tf) {

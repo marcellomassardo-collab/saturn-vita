@@ -2,7 +2,7 @@
 #define RSTV_GX_H
 
 // Direct sceGxm backend (ADR-015). Thin wrapper: textures, render targets, programs, uniforms, draw, display.
-// - Shaders: Cg source compiled with SceShaccCg (vitashark), GXP cached in ux0:data/restv/shaders/.
+// - Shaders: Cg source compiled with SceShaccCg (vitashark), GXP cached in ux0:data/saturn/shaders/.
 // - 3 display buffers + display queue. CPU runs at most 2 frames ahead of GPU (frame fence).
 // - All drawing happens on the main thread only.
 

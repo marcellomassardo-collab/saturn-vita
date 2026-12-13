@@ -30,7 +30,7 @@ static int s_ctl_inited;
 static int s_net_inited;
 static SceNetSockaddrIn s_addr;
 
-// diag: with ux0:data/restv/logfile every line also goes to ux0:data/restv/diag.txt (no rate limit)
+// diag: with ux0:data/saturn/logfile every line also goes to ux0:data/saturn/diag.txt (no rate limit)
 static SceUID s_diag_fd = -1, s_diag_mtx = -1;
 static char s_diag_buf[32 * 1024];
 static unsigned s_diag_len;
@@ -50,20 +50,20 @@ void rstv_log_init(void)
 {
 	if (s_diag_fd < 0) {
 		SceIoStat st;
-		if (sceIoGetstat("ux0:data/restv/logfile", &st) >= 0) {
+		if (sceIoGetstat("ux0:data/saturn/logfile", &st) >= 0) {
 			s_diag_mtx = sceKernelCreateMutex("rstv_diaglog", 0, 0, NULL);
 			if (s_diag_mtx >= 0)
-				s_diag_fd = sceIoOpen("ux0:data/restv/diag.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777); // appended: the relaunch into the game list opens it again
+				s_diag_fd = sceIoOpen("ux0:data/saturn/diag.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777); // appended: the relaunch into the game list opens it again
 		}
 	}
 	if (s_sock >= 0)
 		return;
-	// ADR-087: send only to the PC address in ux0:data/restv/loghost (unicast). Logging off if missing.
+	// ADR-087: send only to the PC address in ux0:data/saturn/loghost (unicast). Logging off if missing.
 	// Used to broadcast to 255.255.255.255; Wi-Fi broadcast goes at the lowest rate with no retransmit, so tens to a hundred lines/s in heavy scenes
 	// ate the wireless bandwidth, slowed Vita responses and stalled vitacompanion FTP
 	char host[64] = { 0 };
 	{
-		SceUID fd = sceIoOpen("ux0:data/restv/loghost", SCE_O_RDONLY, 0);
+		SceUID fd = sceIoOpen("ux0:data/saturn/loghost", SCE_O_RDONLY, 0);
 		if (fd < 0)
 			return;
 		int n = sceIoRead(fd, host, sizeof(host) - 1);

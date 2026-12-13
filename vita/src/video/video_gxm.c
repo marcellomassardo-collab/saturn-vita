@@ -7,13 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <jpeglib.h>
 #include <psp2/kernel/threadmgr.h>
 #include <png.h>
 
 #include "platform/log.h"
 #include "platform/cpu3.h"
 #include "video/gx.h"
+#include <psp2/kernel/processmgr.h>
 #include "video/neon.h"
 #include "frontend/avsnap.h"
 
@@ -73,8 +73,8 @@ static int file_exists(const char *path)
 
 void rstv_video_init(void)
 {
-	// instrumentation: disable vsync if ux0:data/restv/novsync exists
-	if (gx_init(!file_exists("ux0:data/restv/novsync")) < 0) {
+	// instrumentation: disable vsync if ux0:data/saturn/novsync exists
+	if (gx_init(!file_exists("ux0:data/saturn/novsync")) < 0) {
 		RSTV_LOG("video: gx_init failed");
 		return;
 	}
@@ -451,7 +451,7 @@ static void border_rgba(float *c)
 	c[3] = 1.0f;
 }
 
-// artwork: full-screen background supplied by the owner, ux0:data/restv/artwork/<set>.png (.jpg, .bmp), stretched to the screen.
+// artwork: full-screen background supplied by the owner, ux0:data/saturn/artwork/<set>.png (.jpg, .bmp), stretched to the screen.
 // set name, else parent set name. Not shipped with the app (copyright). Solid border if missing
 static GxTex *s_art;
 static int s_art_w, s_art_h;
@@ -473,59 +473,7 @@ static uint8_t *load_png(const char *path, int *w, int *h)
 	*h = (int)img.height;
 	return buf;
 }
-struct jerr {
-	struct jpeg_error_mgr mgr;
-	jmp_buf jb;
-};
-static void jpeg_fail(j_common_ptr ci) { longjmp(((struct jerr *)ci->err)->jb, 1); }
-static uint8_t *load_jpg(const char *path, int *w, int *h)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return NULL;
-	struct jpeg_decompress_struct ci;
-	struct jerr je;
-	uint8_t *volatile buf = NULL;
-	uint8_t *volatile row = NULL;
-	ci.err = jpeg_std_error(&je.mgr);
-	je.mgr.error_exit = jpeg_fail;
-	if (setjmp(je.jb)) {
-		jpeg_destroy_decompress(&ci);
-		fclose(f);
-		free(buf);
-		free(row);
-		return NULL;
-	}
-	jpeg_create_decompress(&ci);
-	jpeg_stdio_src(&ci, f);
-	jpeg_read_header(&ci, TRUE);
-	ci.out_color_space = JCS_RGB;
-	jpeg_start_decompress(&ci);
-	const int iw = (int)ci.output_width, ih = (int)ci.output_height;
-	buf = (uint8_t *)malloc((size_t)iw * ih * 4);
-	row = (uint8_t *)malloc((size_t)iw * 3);
-	if (!buf || !row)
-		longjmp(je.jb, 1);
-	while (ci.output_scanline < ci.output_height) {
-		const int y = (int)ci.output_scanline;
-		uint8_t *rp = row;
-		jpeg_read_scanlines(&ci, &rp, 1);
-		for (int x = 0; x < iw; x++) {
-			uint8_t *o = buf + ((size_t)y * iw + x) * 4;
-			o[0] = row[x * 3];
-			o[1] = row[x * 3 + 1];
-			o[2] = row[x * 3 + 2];
-			o[3] = 255;
-		}
-	}
-	jpeg_finish_decompress(&ci);
-	jpeg_destroy_decompress(&ci);
-	fclose(f);
-	free(row);
-	*w = iw;
-	*h = ih;
-	return buf;
-}
+static uint8_t *load_jpg(const char *path, int *w, int *h) { (void)path; (void)w; (void)h; return NULL; } // (no libjpeg here)
 static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint8_t *load_bmp(const char *path, int *w, int *h)
 {
@@ -575,14 +523,14 @@ static uint8_t *load_bmp(const char *path, int *w, int *h)
 static uint8_t *load_art_file(const char *name, int *w, int *h)
 {
 	char path[160];
-	snprintf(path, sizeof(path), "ux0:data/restv/artwork/%s.png", name);
+	snprintf(path, sizeof(path), "ux0:data/saturn/artwork/%s.png", name);
 	uint8_t *b = load_png(path, w, h);
 	if (!b) {
-		snprintf(path, sizeof(path), "ux0:data/restv/artwork/%s.jpg", name);
+		snprintf(path, sizeof(path), "ux0:data/saturn/artwork/%s.jpg", name);
 		b = load_jpg(path, w, h);
 	}
 	if (!b) {
-		snprintf(path, sizeof(path), "ux0:data/restv/artwork/%s.bmp", name);
+		snprintf(path, sizeof(path), "ux0:data/saturn/artwork/%s.bmp", name);
 		b = load_bmp(path, w, h);
 	}
 	return b;
@@ -598,17 +546,17 @@ uint8_t *rstv_video_load_image(const char *path, int *w, int *h)
 // ADR-239: the list fades away over a video preview (0 shown .. 1 gone)
 static float s_ui_hide;
 void rstv_video_set_ui_hide(float h) { s_ui_hide = h < 0.0f ? 0.0f : h > 1.0f ? 1.0f : h; }
-// ADR-238 (from ReBOX): the game's marquee, ux0:data/restv/marquees/<set>.png or .jpg (else the parent's), at both sides of
+// ADR-238 (from ReBOX): the game's marquee, ux0:data/saturn/marquees/<set>.png or .jpg (else the parent's), at both sides of
 // the picture while it runs (Border = Marquee, on the border colour)
 static GxTex *s_marquee;
 static int s_mq_w, s_mq_h;
 static uint8_t *load_marquee(const char *name, int *w, int *h)
 {
 	char path[160];
-	snprintf(path, sizeof(path), "ux0:data/restv/marquees/%s.png", name);
+	snprintf(path, sizeof(path), "ux0:data/saturn/marquees/%s.png", name);
 	uint8_t *b = load_png(path, w, h);
 	if (!b) {
-		snprintf(path, sizeof(path), "ux0:data/restv/marquees/%s.jpg", name);
+		snprintf(path, sizeof(path), "ux0:data/saturn/marquees/%s.jpg", name);
 		b = load_jpg(path, w, h);
 	}
 	return b;
@@ -853,12 +801,16 @@ static void draw_touch_fx(void)
 		quad(s_prog_addt, s_u_addt_scale, s_fx[k].x - r, s_fx[k].y - r, s_fx[k].x + r, s_fx[k].y + r, 0, 0, 1, 1);
 	}
 }
+unsigned rstv_pres_win_us, rstv_pres_draw_us, rstv_pres_end_us, rstv_pres_lock_us, rstv_pres_gpu_us, rstv_pres_all_us;
 void rstv_video_present(void)
 {
 	if (!s_prog_img || !s_prog_fill)
 		return;
 	rstv_video_art_retint(); // owner: the blank artwork follows the theme at once, also while the menu is open
+	const uint64_t pt0 = sceKernelGetProcessTimeWide();
 	gx_lock(); // keep clear of the worker thread's GPU submits (ADR-029)
+	const uint64_t pt1 = sceKernelGetProcessTimeWide();
+	const unsigned gw0 = gx_gpu_wait_us();
 	// ADR-240: the neon corridor's still part, drawn into its texture outside the screen's scene when it changes (the
 	// picture's place of the last present)
 	GxTex *neon = s_border == 1 && s_art_blank && s_scale_mode != 2 && (s_ready >= 0 || s_gpu_last) ?
@@ -1040,19 +992,26 @@ void rstv_video_present(void)
 			quad(s_prog_layer, s_u_layer_scale, x0, y0, x0 + w, y0 + h, 0, 0, w / t->w, h / t->h);
 	}
 	draw_touch_fx();
+	const uint64_t pt2 = sceKernelGetProcessTimeWide();
 	gx_end();
+	const uint64_t pt3 = sceKernelGetProcessTimeWide();
 	if (s_dialog)
 		gx_dialog_update();
 	gx_swap();
 	gx_unlock();
+	rstv_pres_draw_us += (unsigned)(pt2 - pt1);
+	rstv_pres_end_us += (unsigned)(pt3 - pt2);
+	rstv_pres_lock_us += (unsigned)(pt1 - pt0); // diag: present = lock wait + GPU wait + the rest
+	rstv_pres_gpu_us += gx_gpu_wait_us() - gw0;
+	{ const unsigned pa = (unsigned)(sceKernelGetProcessTimeWide() - pt0); rstv_pres_all_us += pa; rstv_pres_win_us += pa; }
 #ifdef RSTV_DEBUG_TOOLS
-	{ // test: ux0:data/restv/screen = the whole screen as screen.ppm (checked once a second)
+	{ // test: ux0:data/saturn/screen = the whole screen as screen.ppm (checked once a second)
 		static unsigned n;
 		FILE *sf;
-		if (++n % 60 == 0 && (sf = fopen("ux0:data/restv/screen", "r")) != NULL) {
+		if (++n % 60 == 0 && (sf = fopen("ux0:data/saturn/screen", "r")) != NULL) {
 			fclose(sf);
-			remove("ux0:data/restv/screen");
-			gx_dump_front("ux0:data/restv/screen.ppm");
+			remove("ux0:data/saturn/screen");
+			gx_dump_front("ux0:data/saturn/screen.ppm");
 		}
 	}
 #endif

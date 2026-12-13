@@ -7,11 +7,11 @@
 #include "memory.h"
 #include "platform/log.h"
 
-// Per-game cheats from a text file, ux0:data/restv/cheats/<set>.txt (not built into the app). One cheat a line:
+// Per-game cheats from a text file, ux0:data/saturn/cheats/<set>.txt (not built into the app). One cheat a line:
 //   name | address (hex) | start value (hex) | label = value (hex), label = value, ...
 // Lines starting with # are comments. A cheat writes one byte: while the byte holds the start value (the game's own
 // value at a new game), it is replaced by the chosen value, so the game starts from that value and runs on normally.
-#define CHEAT_DIR "ux0:data/restv/cheats"
+#define CHEAT_DIR "ux0:data/saturn/cheats"
 #define MAX_ACTIVE 8
 #define MAX_VALS 8
 

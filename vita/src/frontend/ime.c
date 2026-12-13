@@ -15,13 +15,13 @@
 int rstv_ime_input(const char *title, const char *initial, char *out, int out_size)
 {
 #ifdef RSTV_DEBUG_TOOLS
-	{ // (test: the text from ux0:data/restv/search_q instead of the keyboard, the file removed)
-		FILE *f = fopen("ux0:data/restv/search_q", "r");
+	{ // (test: the text from ux0:data/saturn/search_q instead of the keyboard, the file removed)
+		FILE *f = fopen("ux0:data/saturn/search_q", "r");
 		if (f) {
 			if (!fgets(out, out_size, f))
 				out[0] = 0;
 			fclose(f);
-			sceIoRemove("ux0:data/restv/search_q");
+			sceIoRemove("ux0:data/saturn/search_q");
 			out[strcspn(out, "\r\n")] = 0;
 			RSTV_LOG("ime: test text \"%s\"", out);
 			return 1;

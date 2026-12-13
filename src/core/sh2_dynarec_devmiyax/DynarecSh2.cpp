@@ -834,7 +834,7 @@ static int rstv_emit_nostub;
 extern "C" { unsigned rstv_hle_items[8]; } // performance line: vertices (k0), polygons (k3), nested dispatches (6), code rechecks (7)
 extern "C" int rstv_hle_on;
 // ADR-048: block exits jump straight to the next block through a per-exit stub (inline cache: exit PC, target, generation)
-extern "C" { u32 rstv_link_gen = 1; int rstv_link_on = 0; /* off: see ADR-048 (ux0:data/restv/link turns it on) */ unsigned rstv_link_stubs, rstv_link_skip; void rstv_chain_ic(void); void rstv_macl_helper(void); }
+extern "C" { u32 rstv_link_gen = 1; int rstv_link_on = 0; /* off: see ADR-048 (ux0:data/saturn/link turns it on) */ unsigned rstv_link_stubs, rstv_link_skip; void rstv_chain_ic(void); void rstv_macl_helper(void); }
 #define RSTV_STUB_WORDS 33
 static int rstv_link_stubs_fit(const u8 *start, const u8 *end, int room)
 {
@@ -895,10 +895,13 @@ extern "C" { int rstv_dyn_litc = 1; unsigned rstv_dyn_litc_n; int rstv_dyn_lazyf
 // ReST-V (ADR-135): register cache (rstv_rc.h); rstv_dyn_blkcap > 0 ends blocks after that many instructions (A/B checks)
 #include "rstv_rc.h"
 extern "C" { int rstv_chain_prof = 0; void rstv_chain_fast(void); }
+int rstv_ap_pure(u32 head); int rstv_ap_counter(u32 pc, int *reg); int rstv_ap_callreg(u32 pc); int rstv_ap_leaf(u32 fn); // automatic poll loops (ExecuteCount)
+extern "C" int rstv_pollskip_on; extern "C" int rstv_pollauto_on;
 // ADR-136: I/O lock for a C++ scope (taken only while the slave SH-2 runs on its own thread)
 struct RstvIoGuard {
   bool on;
   RstvIoGuard() : on(rstv_slave_on != 0) { if (on) rstv_io_lock(); }
+  explicit RstvIoGuard(bool want) : on(want && rstv_slave_on != 0) { if (on) rstv_io_lock(); }
   ~RstvIoGuard() { release(); }
   void release() { if (on) { rstv_io_unlock(); on = false; } }
 };
@@ -1389,6 +1392,9 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
   for (int k = 0; k < rstv_hle_n; k++)
     if (rstv_hle[k].pc == addr)
       page->flags |= BLOCK_NOCHAIN;
+  // a pure read loop head: blocks return to Execute before it, where the poll skip looks at the registers
+  if (rstv_pollskip_on && rstv_pollauto_on && (addr & 0x0FF00000) == 0x06000000 && rstv_ap_pure(addr))
+    page->flags |= BLOCK_NOCHAIN | BLOCK_POLLHEAD;
 #endif
 #if defined(RSTV) && !defined(AARCH64)
   if (rstv_hle_stub_on && !rstv_emit_nostub && !debug_mode_ && (addr & 0x0FF00000) == 0x06000000) {
@@ -2210,7 +2216,201 @@ void DynarecSh2::ExecuteNested(u32 Count) {
 }
 #endif
 
-extern "C" { int rstv_sleep_max = 8; unsigned rstv_sleep_slices; } // ADR-050 (0 = off: ux0:data/restv/nosleep)
+// Automatic poll loops: a loop head is "pure" when some path from it comes back to it through register-only
+// instructions and memory reads (no writes, no calls, no SR loads). Such a loop, back at its head with every register
+// as the last time in the same slice, read the same memory and can only spin until the slice ends (see the DELAYDT poll)
+static int rstv_ap_safe(u16 op)
+{
+  switch (op >> 12) {
+  case 0x0: {
+    const u16 lo = op & 0xF;
+    if (lo >= 0xC && lo <= 0xE) return 1; // mov.x @(R0,Rm),Rn
+    if (op == 0x0009 || op == 0x0008 || op == 0x0018 || op == 0x0019 || op == 0x0028) return 1;
+    const u16 l8 = op & 0xFF;
+    return l8 == 0x29 || l8 == 0x0A || l8 == 0x1A || l8 == 0x2A || l8 == 0x02 || l8 == 0x12 || l8 == 0x22;
+  }
+  case 0x2: { const u16 lo = op & 0xF; return lo >= 7; } // tst/and/xor/or/cmp-str/xtrct/mul (not the stores 0-6)
+  case 0x3: return (op & 0xF) != 1 && (op & 0xF) != 9; // compares and arithmetic
+  case 0x4: {
+    const u16 l8 = op & 0xFF;
+    return l8 == 0x10 || l8 == 0x11 || l8 == 0x15 || l8 == 0x00 || l8 == 0x01 || l8 == 0x04 || l8 == 0x05 || l8 == 0x08 ||
+           l8 == 0x09 || l8 == 0x18 || l8 == 0x19 || l8 == 0x20 || l8 == 0x21 || l8 == 0x24 || l8 == 0x25 || l8 == 0x28 ||
+           l8 == 0x29;
+  }
+  case 0x5: case 0x7: case 0x9: case 0xD: case 0xE: return 1;
+  case 0x6: return 1; // loads, register moves, not, swap, neg, extensions
+  case 0x8: { const u16 k = (op >> 8) & 0xF; return k == 4 || k == 5 || k == 8; } // mov.b/w @(d,Rm),R0, cmp/eq #imm
+  case 0xC: { const u16 k = (op >> 8) & 0xF; return (k >= 4 && k <= 0xC); } // GBR loads, mova, imm logic, tst.b @(R0,GBR)
+  default: return 0;
+  }
+}
+// Poll loops that also count their turns in memory (gcc -O0: mov.l @Rc,Rt / add #1,Rt / mov.l Rt,@Rc, DoA's wait for the
+// SCU DSP): the head, the counter's base register and the cycles of one turn; a skip adds the turns it did not run
+extern "C" { int rstv_pollcnt_on = 1, rstv_pollauto_on = 1, rstv_pollcnt_add = 1, rstv_pollcall_on = 1; }
+struct RstvApCnt { u32 pc; u8 reg; u8 cyc; };
+static RstvApCnt rstv_ap_cnt[32];
+static int rstv_ap_cnt_n;
+// Poll loops that call a function each turn (jsr @Rn, Panzer's master: the function reads a flag and returns): the head and
+// the register with the function; a skip needs the function to have a path to rts of reads and register work only
+static struct { u32 pc; u8 reg; } rstv_ap_call[32];
+static int rstv_ap_call_n;
+static struct { u32 pc; u32 op; u8 ok; } rstv_ap_leafc[64];
+int rstv_ap_callreg(u32 pc)
+{
+  for (int k = 0; k < rstv_ap_call_n; k++)
+    if (rstv_ap_call[k].pc == pc) return rstv_ap_call[k].reg;
+  return -1;
+}
+int rstv_ap_leaf(u32 fn)
+{
+  const int h = (fn >> 1) & 63;
+  const u32 op0 = memGetLong(fn); // (new code there: classified again)
+  if (rstv_ap_leafc[h].pc == fn && rstv_ap_leafc[h].op == op0) return rstv_ap_leafc[h].ok;
+  u32 stack[16]; int sp = 0, steps = 0, ok = 0;
+  stack[sp++] = fn;
+  while (sp && !ok && steps < 96) {
+    u32 pc = stack[--sp];
+    for (;;) {
+      if (pc < fn || pc >= fn + 0x100 || ++steps >= 96) break;
+      const u16 op = memGetWord(pc), k = op >> 8;
+      if (op == 0x000B) { ok = rstv_ap_safe(memGetWord(pc + 2)); break; } // rts with a harmless delay slot
+      if (k == 0x89 || k == 0x8B || k == 0x8D || k == 0x8F) {
+        const u32 t = pc + 4 + (u32)((s32)(s8)(op & 0xFF) * 2);
+        u32 nx = pc + 2;
+        if (k == 0x8D || k == 0x8F) { if (!rstv_ap_safe(memGetWord(pc + 2))) break; nx = pc + 4; }
+        if (t > pc && sp < 16) stack[sp++] = t; // (forward only: no loops inside the function)
+        pc = nx;
+        continue;
+      }
+      if ((op >> 12) == 0xA) {
+        const u32 t = pc + 4 + (u32)((((s32)(op & 0xFFF)) << 20 >> 20) * 2);
+        if (t <= pc || !rstv_ap_safe(memGetWord(pc + 2))) break;
+        pc = t;
+        continue;
+      }
+      if (!rstv_ap_safe(op)) break;
+      pc += 2;
+    }
+  }
+  rstv_ap_leafc[h].pc = fn; rstv_ap_leafc[h].op = op0; rstv_ap_leafc[h].ok = (u8)ok;
+  return ok;
+}
+int rstv_ap_counter(u32 pc, int *reg)
+{
+  for (int k = 0; k < rstv_ap_cnt_n; k++)
+    if (rstv_ap_cnt[k].pc == pc) { *reg = rstv_ap_cnt[k].reg; return rstv_ap_cnt[k].cyc; }
+  return 0;
+}
+// Registers a poll loop may change: those it has just loaded or set in the same turn (a loop that counts or walks a
+// pointer is work, not a wait; without this rule every "call N times" loop lost its block chaining and Panzer slowed down)
+static int rstv_ap_regs(u16 op, u32 *m)
+{
+  const u16 a = op >> 12, n = (op >> 8) & 15, l = op & 15, b = n;
+  const u32 bn = 1u << n;
+  switch (a) {
+  case 0x0: if (l >= 0xC || op == 0x0009 || op == 0x0008 || op == 0x0018 || op == 0x0019 || op == 0x0028) { if (l >= 0xC) *m |= bn; return 1; }
+            *m |= bn; return 1; // movt / sts / stc
+  case 0x2: if (l == 8 || l == 0xC || l == 7 || l >= 0xE) return 1;
+            return (*m & bn) != 0; // and / xor / or / xtrct on a register loaded this turn
+  case 0x3: if (l == 0 || l == 2 || l == 3 || l == 6 || l == 7 || l == 5 || l == 0xD) return 1;
+            return (*m & bn) != 0;
+  case 0x4: if ((op & 0xFF) == 0x11 || (op & 0xFF) == 0x15) return 1;
+            return (*m & bn) != 0;
+  case 0x5: *m |= bn; return 1;
+  case 0x6: if (l >= 4 && l <= 6) return 0; // post-increment: walks a pointer
+            *m |= bn; return 1;
+  case 0x7: return (*m & bn) != 0;
+  case 0x8: if (b == 4 || b == 5) *m |= 1; return 1;
+  case 0x9: case 0xD: case 0xE: *m |= bn; return 1;
+  case 0xC: if (b == 4 || b == 5 || b == 6 || b == 7) { *m |= 1; return 1; }
+            if (b == 9 || b == 0xA || b == 0xB) return (*m & 1) != 0;
+            return 1;
+  }
+  return 1;
+}
+int rstv_ap_pure(u32 head)
+{
+  // depth-first over the window [head, head + 0x80): a path ends outside it or at an unsafe instruction
+  u32 stack[16], msk[16]; u8 lds[16], cnt[16], len[16]; int sp = 0, steps = 0, pure = 0, creg = 0xFF, clen = 0, call = 0xFF, pcall = 0xFF;
+  u64 seen[2] = {0, 0};
+  lds[sp] = 0; cnt[sp] = 0xFF; len[sp] = 0; msk[sp] = 0; stack[sp++] = head;
+  while (sp && !pure && steps < 96) {
+    --sp; u32 pc = stack[sp], m = msk[sp]; int ld = lds[sp], c = cnt[sp], n = len[sp]; // ld: the path read memory (a loop of registers only is no poll)
+    for (;;) {
+      if (pc < head || pc >= head + 0x80 || ++steps >= 96) break;
+      const u32 bit = (pc - head) >> 1;
+      if (pc != head || steps > 1) {
+        if (pc == head) { pure = ld; creg = c; clen = n; pcall = call; break; }
+        if (seen[bit >> 6] & (1ull << (bit & 63))) break;
+      }
+      seen[bit >> 6] |= 1ull << (bit & 63);
+      const u16 op = memGetWord(pc);
+      const u16 k = op >> 8;
+      n++;
+      if (k == 0x89 || k == 0x8B || k == 0x8D || k == 0x8F) { // bt / bf (/s: delay slot first)
+        const u32 t = pc + 4 + (u32)((s32)(s8)(op & 0xFF) * 2);
+        u32 nx = pc + 2;
+        if (k == 0x8D || k == 0x8F) { if (!rstv_ap_safe(memGetWord(pc + 2)) || !rstv_ap_regs(memGetWord(pc + 2), &m)) break; nx = pc + 4; n++; }
+        if (t == head) { if (ld) { pure = 1; creg = c; clen = n + 2; pcall = call; break; } }
+        else if (sp < 16) { lds[sp] = (u8)ld; cnt[sp] = (u8)c; len[sp] = (u8)n; msk[sp] = m; stack[sp++] = t; }
+        pc = nx;
+        continue;
+      }
+      if ((op & 0xF0FF) == 0x400B && rstv_pollcall_on && call == 0xFF) { // jsr @Rn: checked when the loop is skipped
+        if (!rstv_ap_safe(memGetWord(pc + 2))) break;
+        call = (op >> 8) & 15; n += 8; pc += 4; ld = 1; m |= 0xFF; // (the function reads: it polls; r0-r7 are its own)
+        continue;
+      }
+      if ((op >> 12) == 0xA) { // bra
+        if (!rstv_ap_safe(memGetWord(pc + 2)) || !rstv_ap_regs(memGetWord(pc + 2), &m)) break;
+        n += 2;
+        pc = pc + 4 + (u32)((((s32)(op & 0xFFF)) << 20 >> 20) * 2);
+        continue;
+      }
+      if ((op & 0xF00F) == 0x6002 && c == 0xFF && rstv_pollcnt_on) { // counter: mov.l @Rc,Rt / add #1,Rt / mov.l Rt,@Rc (Rc not Rt)
+        const u16 t = (op >> 8) & 15, r = (op >> 4) & 15, o2 = memGetWord(pc + 2), o3 = memGetWord(pc + 4);
+        if (t != r && o2 == (0x7001 | (t << 8)) && o3 == (0x2002 | (r << 8) | (t << 4))) {
+          c = r; n += 2; pc += 6; m |= 1u << t;
+          continue;
+        }
+      }
+      if (!rstv_ap_safe(op) || !rstv_ap_regs(op, &m)) break;
+      { const u16 a = op >> 12, l = op & 0xF, b = (op >> 8) & 0xF;
+        if ((a == 6 && l <= 2) || (a == 6 && l >= 4 && l <= 6) || a == 5 || (a == 0 && l >= 0xC && l <= 0xE) ||
+            (a == 8 && (b == 4 || b == 5)) || (a == 0xC && (b == 4 || b == 5 || b == 6 || b == 0xC)))
+          ld = 1; }
+      pc += 2;
+    }
+  }
+  {
+    int q;
+    for (q = 0; q < rstv_ap_call_n; q++)
+      if (rstv_ap_call[q].pc == head) break;
+    if (pure && pcall != 0xFF) {
+      if (q == rstv_ap_call_n) {
+        if (rstv_ap_call_n >= 32) return 0;
+        rstv_ap_call_n++;
+      }
+      rstv_ap_call[q].pc = head; rstv_ap_call[q].reg = (u8)pcall;
+    } else if (q < rstv_ap_call_n)
+      rstv_ap_call[q].pc = 0;
+  }
+  int k;
+  for (k = 0; k < rstv_ap_cnt_n; k++)
+    if (rstv_ap_cnt[k].pc == head) break;
+  if (pure && creg != 0xFF) {
+    // (the counter's register is in the hash: a skip happens only when it held still)
+    if (k == rstv_ap_cnt_n) {
+      if (rstv_ap_cnt_n >= 32) return 0; // (no room: not a poll head)
+      rstv_ap_cnt_n++;
+    }
+    rstv_ap_cnt[k].pc = head; rstv_ap_cnt[k].reg = (u8)creg; rstv_ap_cnt[k].cyc = (u8)(clen + 2); // (+2: bf taken)
+  } else if (k < rstv_ap_cnt_n)
+    rstv_ap_cnt[k].pc = 0; // (new code at that address without a counter)
+  return pure;
+}
+extern "C" { int rstv_sleep_max = 8; unsigned rstv_sleep_slices; } // ADR-050 (0 = off: ux0:data/saturn/nosleep)
+extern "C" { int rstv_pollskip_on = 1; unsigned rstv_pollskip_n, rstv_pollskip_cyc; } // poll wait skip (ux0:data/saturn/nopollskip)
 void DynarecSh2::ExecuteCount( u32 Count ) {
   u32 targetcnt = 0;
 #if defined(RSTV)
@@ -2236,6 +2436,7 @@ void DynarecSh2::ExecuteCount( u32 Count ) {
 #endif
   
   m_pDynaSh2->SysReg[4] = 0;
+  rstv_slice_gen_++;
     if (Count > pre_exe_count_) {
     targetcnt = Count - pre_exe_count_;
   }
@@ -2438,7 +2639,7 @@ extern "C" void SH2DynWriteNotify(u32 start, u32 length);
 // ADR-044: tiered execution. A high work RAM block that has not been compiled runs with the interpreter the first
 // rstv_tier_n times (code that runs once at a scene change costs about 1us interpreted instead of 40us to compile).
 extern "C" {
-  int rstv_tier_n = 2;        // 0 = off (ux0:data/restv/notier)
+  int rstv_tier_n = 2;        // 0 = off (ux0:data/saturn/notier)
   int rstv_tier_wnotify;      // memory.c: interpreted writes to high work RAM invalidate compiled code
   unsigned rstv_tier_runs;    // performance line
   static u8 rstv_tier_hot[0x100000 >> 1];
@@ -2508,7 +2709,7 @@ int DynarecSh2::RstvTierRun()
 #include "../stv.h"
 extern "C" { u32 rstv_hle_big[4]; }
 extern "C" { unsigned rstv_hle_runs, rstv_hle_bytes, rstv_hle_kind[8], rstv_hle_fail[8], rstv_hle_why, rstv_hle_us[8], rstv_hle_auto_n;
-  int rstv_hle_on = 1, rstv_hle_auto = 1, rstv_hle_redetect = 1, rstv_lzb_off; } // redetect: diag switch (ux0:data/restv/noredetect)
+  int rstv_hle_on = 1, rstv_hle_auto = 1, rstv_hle_redetect = 1, rstv_lzb_off; } // redetect: diag switch (ux0:data/saturn/noredetect)
 // ReST-V: library routine code signatures (length in words, FNV-1a over the words). The code itself is game data
 // and is not kept here (no ROM data in the repository)
 typedef struct { int n; u32 hash; int skip0, skip1; } RstvCodeSig; // words skip0..skip1 are not hashed (-1: none)
@@ -3073,6 +3274,7 @@ static void rstv_lzb_run(RstvLzb *s, int head, s32 budget, u32 loop_pc)
 // ADR-045: library routines found by their code (position independent bodies), any game: checked the first time a
 // high work RAM PC is not compiled. Found PCs join rstv_hle[] and a bit map (the dispatcher looks them up there).
 static int rstv_hle_bits_n = -1;
+extern "C" { unsigned long long rstv_hle_off_mask; }
 static int rstv_hle_detect(u32 pc, int lzb_only = 0)
 {
 #if defined(RSTV)
@@ -3105,7 +3307,10 @@ static int rstv_hle_detect(u32 pc, int lzb_only = 0)
   else if ((w0 & 0xF00F) == 0x2002 && (rstv_cpy8_on & 2)) kind = rstv_fill32c_check(pc) >= 0 ? RSTV_HLE_FILL32C : 0; // ADR-220
   else if ((w0 & 0xF00F) == 0x6004 && (rstv_cpy8_on & 1)) kind = rstv_cpy8_check(pc) >= 0 ? RSTV_HLE_CPY8 : 0; // ADR-220
   else if ((w0 & 0xFF00) == 0xD300) kind = rstv_purge_check(pc) ? RSTV_HLE_PURGE : 0;
-  if (!kind)
+  if (!kind || ((rstv_hle_off_mask >> kind) & 1)) // (ux0:data/saturn/hleoff: kinds left off, hex mask)
+    return 0;
+  // Saturn: not the byte memmove (VF2 and Dead or Alive lost their fighters with it; cause not found yet)
+  if (kind == RSTV_HLE_MEMMOVE && !yabsys.isSTV)
     return 0;
   if (kind != RSTV_HLE_LZ && kind != RSTV_HLE_BSSCLR && kind != RSTV_HLE_BSSCLR2 && kind != RSTV_HLE_DELAY && kind != RSTV_HLE_DELAYR && kind != RSTV_HLE_DELAYR2 &&
       kind != RSTV_HLE_MEMMOVE2 && kind != RSTV_HLE_DELAYDT && kind != RSTV_HLE_CPY16 && kind != RSTV_HLE_PURGE && kind != RSTV_HLE_LZB &&
@@ -3118,6 +3323,7 @@ static int rstv_hle_detect(u32 pc, int lzb_only = 0)
     return 0;
   rstv_hle[rstv_hle_n].pc = pc;
   rstv_hle[rstv_hle_n].kind = kind;
+  __sync_synchronize(); // (the stub reads the table without the I/O lock: the entry before the count)
   rstv_hle_n++;
   return kind;
 }
@@ -5327,10 +5533,15 @@ int DynarecSh2::RstvHleCheck(int kind)
 }
 #endif
 
+extern "C" { extern unsigned rstv_hle_kind_slave[32]; }
 int DynarecSh2::RstvHle(int kind)
 {
 #if defined(RSTV)
-  RstvIoGuard rstv_io_g; // ADR-136: shared tables / devices (only while the slave runs on its own thread)
+  if (rstv_slave_on && rstv_thread_tp() == rstv_slave_tp && kind < 32) rstv_hle_kind_slave[kind]++; // diag
+  // ADR-136: shared tables / devices (only while the slave runs on its own thread). The delay loops only change the CPU's
+  // registers (DELAY's stack word goes through memGetLong/memSetLong, which lock by themselves): no lock, or the slave's
+  // waiting loops stop at every device step of the main thread
+  RstvIoGuard rstv_io_g(kind != RSTV_HLE_DELAYDT && kind != RSTV_HLE_DELAYR && kind != RSTV_HLE_DELAYR2 && kind != RSTV_HLE_DELAY);
 #endif
   if (!rstv_hle_on)
     return 0;
@@ -5822,7 +6033,7 @@ int DynarecSh2::RstvHle(int kind)
   }
   if (kind == RSTV_HLE_LZB) {
     // ADR-198: see rstv_lzb_run (code compared at every call: the hook also sits on the loop head)
-    if (rstv_lzb_off) // diag A/B (harness RSTV_NOLZB, device ux0:data/restv/nolzb)
+    if (rstv_lzb_off) // diag A/B (harness RSTV_NOLZB, device ux0:data/saturn/nolzb)
       return 0;
     const int head = rstv_lzb_at(pc);
     if (head < 0)
@@ -6097,6 +6308,33 @@ int DynarecSh2::RstvHle(int kind)
     if (rn < 0)
       return 0;
     u32 *R = GetGenRegPtr();
+    // Poll wait: the CPU is back at this delay with every register as the last time, in the same slice. With both CPUs on
+    // one thread nothing else runs during a slice (the other CPU, DMA, timers and interrupts come between slices), so the
+    // poll around the delay reads the same memory again and the CPU only spins: the rest of the slice is skipped. The CPU
+    // carries on from here in the next slice (VF2's slave waiting on its command queue: ~15% of the frame time)
+    if (rstv_pollskip_on && !rstv_slave_on) {
+      u32 h = 2166136261u;
+      for (int k = 0; k < 16; k++)
+        h = (h ^ R[k]) * 16777619u;
+      h = (h ^ GET_SR()) * 16777619u;
+      h = (h ^ GET_GBR()) * 16777619u;
+      h = (h ^ GET_PR()) * 16777619u;
+      h = (h ^ GET_MACH()) * 16777619u;
+      h = (h ^ GET_MACL()) * 16777619u;
+      if (rstv_pw_gen_ == rstv_slice_gen_ && rstv_pw_pc_ == pc && rstv_pw_hash_ == h) {
+        if ((s32)(m_pDynaSh2->exitcount - m_pDynaSh2->SysReg[4]) > 0) {
+          rstv_pollskip_cyc += m_pDynaSh2->exitcount - m_pDynaSh2->SysReg[4];
+          m_pDynaSh2->SysReg[4] = m_pDynaSh2->exitcount;
+        }
+        rstv_pollskip_n++;
+        SET_PC(pc);
+        rstv_hle_runs++;
+        return 1;
+      }
+      rstv_pw_gen_ = rstv_slice_gen_;
+      rstv_pw_pc_ = pc;
+      rstv_pw_hash_ = h;
+    }
     const u32 v = R[rn];
     const u64 todo = v ? (u64)v : 0x100000000ull; // iterations until the decrement gives 0
     const s32 left = (s32)(m_pDynaSh2->exitcount - m_pDynaSh2->SysReg[4]);
@@ -6235,6 +6473,7 @@ int DynarecSh2::RstvHle(int kind)
     RstvHleSide xd, xs;
     if (!rstv_hle_side(&xd, d, n) || !rstv_hle_side(&xs, sp, n, 1))
       return 0;
+
     if (kind == RSTV_HLE_MEMCPY) {
       // forward byte copy (overlap repeats the pattern, as the LZ decoder expects)
       u8 last = 0;
@@ -6389,8 +6628,7 @@ int DynarecSh2::RstvHleStub()
 }
 extern "C" int rstv_hle_stub_c(void *genreg)
 {
-  (void)genreg;
-  RstvIoGuard g; // ADR-136
+  (void)genreg; // ADR-136: RstvHle takes the I/O lock itself where the routine needs it
   return DynarecSh2::Cur()->RstvHleStub();
 }
 
@@ -6692,7 +6930,7 @@ inline int DynarecSh2::Execute(){
   }
 #if defined(RSTV)
   if (__builtin_expect((rstv_dev_trace_to | rstv_dev_trap) != 0, 0)) { // one test when the diag is off
-    // diag (ux0:data/restv/pctrap = hex PC): registers and stack when the master reaches that block (first 8 times)
+    // diag (ux0:data/saturn/pctrap = hex PC): registers and stack when the master reaches that block (first 8 times)
     static int trap_n;
     // pctrap "PC FROM TO": also every master block PC seen for the first time in frames FROM..TO (path, with nochain)
     extern unsigned int rstv_dev_trace_from, rstv_dev_trace_to;
@@ -6740,6 +6978,48 @@ inline int DynarecSh2::Execute(){
         rstv_sleep_ = rstv_sleep_max > 0; // ADR-050
         return IN_INFINITY_LOOP;
       }
+    // automatic poll loop: the block went back (at most 0x80 bytes) to a pure loop head with the same registers as the last
+    // time in this slice -> the rest of the slice is skipped (ux0:data/saturn/nopollskip turns it off with the DELAYDT one)
+    if (rstv_pollskip_on && !rstv_slave_on && pc <= pBlock->b_addr && pBlock->b_addr - pc < 0x80 &&
+        (pc & 0x0FF00000) == 0x06000000 && m_pCompiler->LookupTable[(pc & 0x000FFFFF) >> 1] &&
+        (m_pCompiler->LookupTable[(pc & 0x000FFFFF) >> 1]->flags & BLOCK_POLLHEAD)) {
+      const u32 *R = GetGenRegPtr();
+      u32 h = 2166136261u;
+      for (int k = 0; k < 16; k++)
+        h = (h ^ R[k]) * 16777619u;
+      h = (h ^ GET_SR()) * 16777619u;
+      h = (h ^ GET_GBR()) * 16777619u;
+      h = (h ^ GET_PR()) * 16777619u;
+      h = (h ^ GET_MACH()) * 16777619u;
+      h = (h ^ GET_MACL()) * 16777619u;
+      int creg0;
+      bool ok = true;
+      { const int cr = rstv_ap_callreg(pc); if (cr >= 0 && !rstv_ap_leaf(R[cr])) ok = false; } // the called function must be able to return by reading only
+      if (rstv_ap_counter(pc, &creg0)) {
+        // a loop that counts its turns is skipped only while it waits on the SCU (DoA: the DSP's end flag): VF2 and DoA
+        // also count turns elsewhere (timing, loading) and stalled for half a second when those were skipped
+        ok = false;
+        for (int k = 0; k < 16; k++)
+          if ((R[k] & 0x0FFFFF00u) == 0x05FE0000u) { ok = true; break; }
+      }
+      if (ok && rstv_ap_gen_ == rstv_slice_gen_ && rstv_ap_pc_ == pc && rstv_ap_hash_ == h) {
+        const s32 left = (s32)(m_pDynaSh2->exitcount - m_pDynaSh2->SysReg[4]);
+        if (left > 0) {
+          rstv_pollskip_cyc += (u32)left;
+          int creg;
+          const int cyc = rstv_ap_counter(pc, &creg);
+          if (cyc && rstv_pollcnt_add) { // the turns the loop would have counted in the skipped cycles
+            const u32 a = R[creg];
+            MappedMemoryWriteLongNocache(a, MappedMemoryReadLongNocache(a) + (u32)left / (u32)cyc);
+          }
+        }
+        rstv_pollskip_n++;
+        return IN_INFINITY_LOOP;
+      }
+      rstv_ap_gen_ = rstv_slice_gen_;
+      rstv_ap_pc_ = pc;
+      rstv_ap_hash_ = h;
+    }
     if (!w && pc == rstv_once_fn && rstv_once_fn) {
       // ADR-042: per-scanline polling function while the game waits for vblank: once per frame, then rts
       if (rstv_once_last == rstv_vblank_n) {
@@ -6870,7 +7150,7 @@ static void rstv_trace_flush(void)
     return;
   done = 1;
 #if defined(__vita__)
-  FILE *f = fopen("ux0:data/restv/pctrace.txt", "w");
+  FILE *f = fopen("ux0:data/saturn/pctrace.txt", "w");
 #else
   FILE *f = fopen("/tmp/pctrace.txt", "w");
 #endif

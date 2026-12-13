@@ -40,7 +40,7 @@
 // Device choice list: each source with its device ("Controller 1: Switch Pro")
 static char s_devtext[RE_PAD_SRC_COUNT][40];
 
-#define DATA_DIR "ux0:data/restv"
+#define DATA_DIR "ux0:data/saturn"
 #define SETTINGS_PATH DATA_DIR "/settings.cfg"
 #define OLD_SETTINGS_PATH DATA_DIR "/settings.txt" // (pre-ADR-126 format: "key value", migrated once on first read)
 #define FAV_PATH DATA_DIR "/favorites.cfg"
@@ -414,12 +414,12 @@ void rstv_settings_default_keys(void)
 
 void rstv_settings_defaults(void)
 {
-	g_set.fps = 0; // (owner: off in the release default)
+	g_set.fps = 1; // (Saturn: on by default, owner)
 	g_set.aspect = RSTV_ASPECT_4_3;
 	g_set.filter = RSTV_FILTER_SMOOTH;
 	g_set.scan_type = RSTV_SCAN_OFF;
 	g_set.scan_strength = RSTV_SCAN_MEDIUM;
-	g_set.border = RSTV_BORDER_ARTWORK; // owner: artwork by default on a first install
+	g_set.border = RSTV_BORDER_BLACK; // (Saturn, owner: pure black, OLED pixels off, no moving artwork)
 	g_set.rotate = RSTV_ROT_AUTO;
 	g_set.border_color = RSTV_BCOL_MAROON; // (ADR-210: ReSys12's display defaults)
 	g_set.confirm = RSTV_CONFIRM_CROSS;
@@ -469,7 +469,7 @@ void rstv_settings_apply_video(void)
 	// rstv_video_set_mode: 0 = 4:3, 1 = integer, 2 = full, 3 = 14:9 (between 4:3 and full) / 0 = sharp, 1 = smooth
 	int aspect = g_set.aspect;
 #ifdef RSTV_DEBUG_TOOLS
-	{ // test: ux0:data/restv/aspecttest = an aspect value (RSTV_ASPECT_*) shown instead of the setting (not saved)
+	{ // test: ux0:data/saturn/aspecttest = an aspect value (RSTV_ASPECT_*) shown instead of the setting (not saved)
 		FILE *af = fopen(DATA_DIR "/aspecttest", "r");
 		if (af) {
 			if (fscanf(af, "%d", &aspect) != 1 || aspect < 0 || aspect >= RSTV_ASPECT_COUNT)
@@ -482,7 +482,7 @@ void rstv_settings_apply_video(void)
 	rstv_video_set_mode(scale, g_set.filter == RSTV_FILTER_SMOOTH);
 	int border = g_set.border;
 #ifdef RSTV_DEBUG_TOOLS
-	{ // test: ux0:data/restv/bordertest = a Border value shown instead of the setting (not saved)
+	{ // test: ux0:data/saturn/bordertest = a Border value shown instead of the setting (not saved)
 		FILE *bf = fopen(DATA_DIR "/bordertest", "r");
 		if (bf) {
 			if (fscanf(bf, "%d", &border) != 1 || border < 0 || border >= RSTV_BORDER_COUNT)
@@ -1165,7 +1165,7 @@ static const char *page_row_help(void)
 		case M_RESET: return "Start the game again from power-on (press twice)";
 		case M_TEST: return "The board's TEST switch: the test menus (in them: Up/Down or L = SERVICE moves, OK or R = TEST selects)";
 		case M_STATES: return "Save the game at this point or load it again (10 slots)";
-		case M_CHEATS: return "This game's cheats (ux0:data/restv/cheats); they apply from the next game start";
+		case M_CHEATS: return "This game's cheats (ux0:data/saturn/cheats); they apply from the next game start";
 		case M_DISPLAY: return "Screen size, rotation, filter, scanlines, border, FPS and menu colors";
 		case M_CONTROLS: return "Controllers, input engine, buttons, analog stick, turbo, combo keys and touch buttons";
 		case M_GAME_SAVE: return "Keep the display and control settings as they are now for this game only";
@@ -1354,7 +1354,7 @@ static void ps_lock(int on)
 // app once (argument "kctrl"); the module then stays loaded until the Vita reboots
 void rstv_kctrl_init(int restarted)
 {
-	const SceUID m = taiLoadStartKernelModule("ux0:app/RSTV00001/module/restv_kctrl.skprx", 0, NULL, 0); // (the kernel cannot open app0:)
+	const SceUID m = taiLoadStartKernelModule("ux0:app/SATV00001/module/restv_kctrl.skprx", 0, NULL, 0); // (the kernel cannot open app0:)
 	// (the module name has a version, restv_kctrl_v8: a module of an older build may still be loaded until reboot)
 	if (m >= 0 && !restarted) {
 		static char *const av[] = { "kctrl", NULL };
@@ -1536,7 +1536,7 @@ static int wrap(int v, int n)
 }
 
 // value names (items and the choice window)
-static const char *const aspect[] = { "4:3", "14:9", "Full screen", "Integer" }; // (in s_aspect_order)
+static const char *const aspect[] = { "4:3", "14:9", "Full screen (stretched)", "Integer" }; // (in s_aspect_order)
 static const int s_aspect_order[RSTV_ASPECT_COUNT] = { RSTV_ASPECT_4_3, RSTV_ASPECT_WIDE, RSTV_ASPECT_FULL, RSTV_ASPECT_INT };
 static int aspect_pos(int a)
 {
@@ -3678,7 +3678,7 @@ void rstv_loading_progress(int permille)
 	const int ttw = ui_text_width(0.9f, title), tx = ttw < w ? (SCREEN_W - ttw) / 2 : x;
 	ui_text_clip(c, tx, sb - 18 - 20, COL_DIM, 0.9f, title, x, x + w);
 #ifdef RSTV_DEBUG_TOOLS
-	{ // check of the look (ux0:data/restv/loadshot): the canvas at 50% and 85% as menu_load<k>.ppm
+	{ // check of the look (ux0:data/saturn/loadshot): the canvas at 50% and 85% as menu_load<k>.ppm
 		static int shot = -1, taken;
 		if (shot < 0) { SceIoStat st; shot = sceIoGetstat(DATA_DIR "/loadshot", &st) >= 0; }
 		if (shot && taken < 2 && permille >= (taken ? 850 : 500)) {
@@ -3798,7 +3798,7 @@ void rstv_fps_hide(void)
 // START = options (Display, Controls, global settings), △ = search (ADR-232; About on the footer). Bright if ROMs exist even when not yet supported (ADR-106, picking shows a notice)
 #define COL_GREY     (theme()->grey)
 #define COL_GREY_SEL (theme()->grey_sel)
-static int s_gl_present[RSTV_LIST_N], s_gl_supported[RSTV_LIST_N];
+static int s_gl_present[SAT_MAX], s_gl_supported[SAT_MAX];
 static int gl_playable(int i) { return s_gl_present[i]; }
 static const char *const s_gl_filter_name[RSTV_LIST_FILTER_COUNT] = { "Playable", "All", "Favorites" };
 
@@ -3894,13 +3894,11 @@ static int gl_build(int *idx, int want, int *sel)
 // which ROM zips are in rom_dir (start, and R in the list: owner, ROMs copied while the app runs). Games that can run
 static int gl_scan(const char *rom_dir)
 {
+	(void)rom_dir;
 	int nplay = 0;
+	stv_list_fill();
 	for (int i = 0; i < RSTV_LIST_N; i++) {
-		char path[256];
-		snprintf(path, sizeof(path), "%s/%s.zip", rom_dir, s_stv_list[i].set);
-		SceIoStat st;
-		s_gl_present[i] = sceIoGetstat(path, &st) >= 0;
-		s_gl_supported[i] = STVFindGame(s_stv_list[i].set) != NULL || c2_is_game(s_stv_list[i].set); // ADR-107
+		s_gl_present[i] = s_gl_supported[i] = 1;
 		nplay += gl_playable(i);
 	}
 	return nplay;
@@ -4183,7 +4181,7 @@ const char *rstv_game_select(const char *initial_set, const char *rom_dir)
 		g_set.list_filter = RSTV_LIST_ALL; // (show everything if no game can run)
 		auto_all = 1;
 	}
-	static int idx[RSTV_LIST_N];
+	static int idx[SAT_MAX];
 	int sel = 0, about = 0, dirty = 1, upd = 0;
 	static int upd_offered; // (once per run, ADR-209)
 	static int upd_asked;   // ADR-213: "Check for updates" running: its answer is shown
@@ -4206,7 +4204,7 @@ const char *rstv_game_select(const char *initial_set, const char *rom_dir)
 	ui_clear(c); // whole canvas the first time (what loading/menu left there)
 	char msg[256] = { 0 };
 	uint32_t prev = 0xffffffffu; // ignore until released once, so the press that launched the app does not pick right away
-	// test (ux0:data/restv/gstest): first screen → favorite → filter → filter → options → close options, as menu_gs<k>.ppm (simulated presses)
+	// test (ux0:data/saturn/gstest): first screen → favorite → filter → filter → options → close options, as menu_gs<k>.ppm (simulated presses)
 	SceIoStat gst;
 	int gstest = sceIoGetstat(DATA_DIR "/gstest", &gst) >= 0 ? 1 : 0, gstep = 0;
 	if (gstest)
@@ -4427,7 +4425,7 @@ const char *rstv_game_select(const char *initial_set, const char *rom_dir)
 		if (pressed) // (a tap's key: drawn at once, as a button press; the gear's options opened only at the next key)
 			dirty = 1;
 #ifdef RSTV_DEBUG_TOOLS
-		{ // diag: ux0:data/restv/listpick = pick the game under the cursor 3 s after the list shows (timing of the pick)
+		{ // diag: ux0:data/saturn/listpick = pick the game under the cursor 3 s after the list shows (timing of the pick)
 			static uint64_t lp_t0;
 			if (!lp_t0)
 				lp_t0 = rstv_time_us();

@@ -247,6 +247,18 @@ void FASTCALL SH2Exec(SH2_struct *context, u32 cycles)
       if (held)
          rstv_io_unlock();
       SH2Core->Exec(context, cycles);
+      if (!held && rstv_thread_tp() == rstv_slave_tp) {
+         /* the slave's timers are its own (the master's input capture ORs into FTCSR atomically, like FRTExec); the lock
+            only while one of its DMA channels is on (DMAProc goes through the memory map) */
+         FRTExec(cycles);
+         WDTExec(cycles);
+         if ((context->onchip.CHCR0 | context->onchip.CHCR1) & 1) {
+            rstv_io_lock();
+            DMAProc(cycles);
+            rstv_io_unlock();
+         }
+         return;
+      }
       rstv_io_lock();
       FRTExec(cycles);
       WDTExec(cycles);
@@ -2120,7 +2132,7 @@ void FRTExec(u32 cycles)
       }
 
       // Set OCFA flag
-      CurrentSH2->onchip.FTCSR |= 0x8;
+      __sync_fetch_and_or(&CurrentSH2->onchip.FTCSR, 0x8); // (ADR-136: atomic, see SH2Exec)
    }
 
    // Check to see if there is or was a Output Compare B match
@@ -2131,7 +2143,7 @@ void FRTExec(u32 cycles)
          SH2SendInterrupt(CurrentSH2, CurrentSH2->onchip.VCRC & 0x7F, (CurrentSH2->onchip.IPRB & 0xF00) >> 8);
 
       // Set OCFB flag
-      CurrentSH2->onchip.FTCSR |= 0x4;
+      __sync_fetch_and_or(&CurrentSH2->onchip.FTCSR, 0x4); // (ADR-136: atomic, see SH2Exec)
    }
 
    // If FRC overflows, set overflow flag
@@ -2141,7 +2153,7 @@ void FRTExec(u32 cycles)
       if (CurrentSH2->onchip.TIER & 0x2)
          SH2SendInterrupt(CurrentSH2, (CurrentSH2->onchip.VCRD >> 8) & 0x7F, (CurrentSH2->onchip.IPRB & 0xF00) >> 8);
 
-      CurrentSH2->onchip.FTCSR |= 2;
+      __sync_fetch_and_or(&CurrentSH2->onchip.FTCSR, 2); // (ADR-136: atomic, see SH2Exec)
    }
 
    // Write new FRC value
@@ -2400,7 +2412,7 @@ int getEatClock(u32 src, u32 dst) {
 }
 
 #include "rstv_prof.h"
-/* diag (Vita, ux0:data/restv/dmaclog): a DMAProc call over 5 ms is logged with the channel registers (ADR-207) */
+/* diag (Vita, ux0:data/saturn/dmaclog): a DMAProc call over 5 ms is logged with the channel registers (ADR-207) */
 int rstv_dmac_slowlog;
 int DMAProc(int cycles) {
    if (!rstv_dmac_slowlog)
@@ -2845,8 +2857,8 @@ static void SSH2InputCaptureWriteWord2(void)
       if (rstv_icap_pending < 8)
          rstv_icap_pending++;
    } else {
-   // Set Input Capture Flag
-   SSH2->onchip.FTCSR |= 0x80;
+   // Set Input Capture Flag (atomic: the slave thread's FRTExec ORs its flags without the I/O lock)
+   __sync_fetch_and_or(&SSH2->onchip.FTCSR, 0x80);
 
    // Copy FRC register to FICR
    SSH2->onchip.FICR = SSH2->onchip.FRC.all;

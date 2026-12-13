@@ -450,7 +450,7 @@ void adsp21xx_device::m_sport_tx_cb(int which, uint32_t data, uint32_t mask)
 }
 
 // ADR-203: while the DSP is busy its slices run on past the autobuffer event (up to RAX_SLICE) and the event is done
-// late, after the slice; an idle wait still goes to the event's time. (ux0:data/restv/raxexactev: every event on time)
+// late, after the slice; an idle wait still goes to the event's time. (ux0:data/saturn/raxexactev: every event on time)
 extern "C" { int rstv_rax_late_ev = 1; }
 static void adsp_irq0() // autobuffer half: the DAC takes the next words
 {
@@ -1278,14 +1278,14 @@ static size_t s_jused;
 static uint32_t s_jgen_seen;
 static int s_jalloc_failed;
 unsigned rstv_rax_jit_blocks;
-int rstv_rax_jit_on = 2; // ADR-177: on (ux0:data/restv/raxjit "0" turns it off; harness: RSTV_RAXJIT=1 to use it)
-extern "C" { int rstv_rax_jit_chain = 1; } // ADR-201: block exits go on to the next block (ux0:data/restv/raxnochain: off)
+int rstv_rax_jit_on = 2; // ADR-177: on (ux0:data/saturn/raxjit "0" turns it off; harness: RSTV_RAXJIT=1 to use it)
+extern "C" { int rstv_rax_jit_chain = 1; } // ADR-201: block exits go on to the next block (ux0:data/saturn/raxnochain: off)
 static void *raxj_next(adsp21xx_device *c);
 // ADR-202: blocks are compiled only where the flow enters (a jump, a call, a return, a loop end, an interrupt, a block
 // left before its slice ran out); a slice that ran out mid-block resumes in the interpreter. Compiling at every resume
 // PC made thousands of overlapping blocks (2.7 MB of code), each one run cold
 static uint8_t s_jent[0x4000];
-extern "C" { int rstv_rax_jit_entry = 1; } // (ux0:data/restv/raxanyentry: off)
+extern "C" { int rstv_rax_jit_entry = 1; } // (ux0:data/saturn/raxanyentry: off)
 static inline void raxj_entry(uint32_t pc) { s_jent[pc & 0x3fff] = 1; }
 #if defined(__vita__)
 extern "C" void rstv_log_printf(const char *fmt, ...);
@@ -2584,7 +2584,7 @@ extern "C" int rstv_rax_state(FILE *fp, int save)
 }
 
 #if defined(__vita__)
-// diag (ux0:data/restv/raxbench): time per call of the handlers of a few instructions from the decoder loops
+// diag (ux0:data/saturn/raxbench): time per call of the handlers of a few instructions from the decoder loops
 extern "C" u64 sceKernelGetProcessTimeWide(void);
 static void rax_noop(adsp21xx_device *, uint32_t) {}
 extern "C" void rstv_rax_bench(void)
@@ -2864,7 +2864,7 @@ static void rax_frame(s32 *l, s32 *r, int n)
    same either way. Two frames of lag give the board thread room for a heavy frame next to a light one. */
 #include "threads.h"
 #define RAX_MAXN 1024
-#define RAX_LAGMAX 8 // (rstv_rax_lag: frames behind, 2 by default; ux0:data/restv/raxlag diag)
+#define RAX_LAGMAX 8 // (rstv_rax_lag: frames behind, 2 by default; ux0:data/saturn/raxlag diag)
 #define RAX_SLOTS (RAX_LAGMAX + 1)
 extern "C" { int rstv_rax_lag = 2; }
 static s32 s_pend_l[RAX_SLOTS][RAX_MAXN], s_pend_r[RAX_SLOTS][RAX_MAXN];
@@ -2928,7 +2928,7 @@ extern "C" void rstv_rax_mix(s32 *l, s32 *r, int n)
 		return;
 	if (s_thr < 0) {
 		s_thr = 0;
-#if defined(__vita__) // a board thread only when asked (ux0:data/restv/raxthr = 2-5) or by the game's default (ADR-196)
+#if defined(__vita__) // a board thread only when asked (ux0:data/saturn/raxthr = 2-5) or by the game's default (ADR-196)
 		if (rstv_rax_thread_cpu >= 2 && rstv_rax_thread_cpu <= 8) {
 			s_q_go = YabThreadCreateQueue(RAX_SLOTS + 2);
 			s_q_done = YabThreadCreateQueue(RAX_SLOTS + 2);
