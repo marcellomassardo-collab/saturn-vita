@@ -13,8 +13,8 @@ project(restv C CXX ASM)
 set(RSTV_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
-set(VITA_APP_NAME "ReST-V")
-set(VITA_TITLEID  "RSTV00001")
+set(VITA_APP_NAME "Saturn (prova)")
+set(VITA_TITLEID  "SATV00001")
 set(VITA_VERSION  "00.01")
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -45,12 +45,13 @@ add_executable(${PROJECT_NAME}
   src/frontend/ui.c
   src/frontend/menu.c
   src/frontend/cheats.c
-  src/frontend/update.c
+  src/frontend/update_no.c
   src/frontend/touch.c
   src/frontend/ime.c
   src/frontend/avsnap.c
   src/common/re_pad.c
   src/frontend/emu.c
+  src/frontend/saturn_list.c
   src/frontend/audio.c
   src/frontend/resample.c
   src/video/gx.c
@@ -164,10 +165,6 @@ target_link_libraries(${PROJECT_NAME}
   stdc++
   pthread
   png
-  jpeg
-  mbedtls
-  mbedx509
-  mbedcrypto
   z
   m
   c

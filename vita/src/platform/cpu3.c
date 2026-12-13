@@ -23,8 +23,8 @@ int rstv_cpu3_usable(void)
 	if (ok < 0) {
 		ok = 0;
 #ifdef RSTV_DEBUG_TOOLS
-		SceIoStat st; // test: ux0:data/restv/cpu3off = act as a stock Vita (CPU3 closed) even where a plugin opened it
-		if (sceIoGetstat("ux0:data/restv/cpu3off", &st) >= 0) {
+		SceIoStat st; // test: ux0:data/saturn/cpu3off = act as a stock Vita (CPU3 closed) even where a plugin opened it
+		if (sceIoGetstat("ux0:data/saturn/cpu3off", &st) >= 0) {
 			s_cpu3_ok = 0;
 			return 0;
 		}

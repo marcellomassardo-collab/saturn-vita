@@ -9,7 +9,7 @@
 
 #define VRAM_MASK 0x7FFFF
 
-int v1gpu_grid_adapt = 1; // ADR-090 (ux0:data/restv/v1grid4 = always 4x4 as before)
+int v1gpu_grid_adapt = 1; // ADR-090 (ux0:data/saturn/v1grid4 = always 4x4 as before)
 int v1gpu_fmt;            // ADR-100 (v1gpu.h)
 static int s_fb8;         // format the atlas was decoded in (8-bit pixels: only low 8 bits of the value)
 
@@ -275,15 +275,16 @@ static int emit(float *out, int nv, int max, const Corner *c00, const Corner *c1
 	return nv + g * g * 6;
 }
 
-static void add_batch(V1Frame *f, int variant, int first, int count)
+static void add_batch(V1Frame *f, int variant, int first, int count, int snap)
 {
-	if (f->nb > 0 && f->batch[f->nb - 1].variant == variant && f->batch[f->nb - 1].first + f->batch[f->nb - 1].count == first) {
+	if (!snap && f->nb > 0 && f->batch[f->nb - 1].variant == variant && f->batch[f->nb - 1].first + f->batch[f->nb - 1].count == first) {
 		f->batch[f->nb - 1].count += count;
 		return;
 	}
 	if (f->nb < V1GPU_MAX_BATCH) {
 		f->batch[f->nb].variant = variant;
 		f->batch[f->nb].first = first;
+		f->batch[f->nb].snap = snap;
 		f->batch[f->nb].count = count;
 		f->nb++;
 	}
@@ -304,7 +305,7 @@ int v1gpu_build(const RstvV1Item *items, int n, float *out, int max, uint8_t *at
 	const uint16_t cmask = s_fb8 ? 0xFF : 0xFFFF;
 	for (int k = 0; k < n; k++) {
 		const RstvV1Item *it = &items[k];
-		if ((v1gpu_skip_kinds >> it->kind) & 1) // diag (ux0:data/restv/v1skip = kind bit mask)
+		if ((v1gpu_skip_kinds >> it->kind) & 1) // diag (ux0:data/saturn/v1skip = kind bit mask)
 			continue;
 		Corner c[4];
 		memset(c, 0, sizeof(c));
@@ -421,7 +422,7 @@ int v1gpu_build(const RstvV1Item *items, int n, float *out, int max, uint8_t *at
 			r = emit(out, nv, max, &c[0], &c[1], &c[2], &c[3], 1, clip);
 		if (r < 0)
 			return -1;
-		add_batch(f, variant, nv, r - nv);
+		add_batch(f, variant, nv, r - nv, it->kind != RSTV_V1_ERASE && it->snap);
 		nv = r;
 	}
 	f->nv = nv;
@@ -473,7 +474,7 @@ const char *v1gpu_fs(int variant)
 		// ADR-118: vidsoft putpixel "if (currentPixel) *iPix |= 0x8000"
 		n += snprintf(b + n, 3072 - n,
 			"  if (pix < 0.5) discard;" NL
-			"  float4 d = tex2D(tSnap, (fp + 0.5) / float2(512.0, 256.0));" NL
+			"  float4 d = tex2D(tSnap, vPos / float2(512.0, 256.0));" NL
 			"  float dp = floor(d.x * 255.0 + 0.5) + floor(d.y * 255.0 + 0.5) * 256.0;" NL
 			"  pix = dp < 32768.0 ? dp + 32768.0 : dp;" NL);
 	}
@@ -485,7 +486,7 @@ const char *v1gpu_fs(int variant)
 			n += snprintf(b + n, 3072 - n, "  pix = 32768.0 + floor(sr * 0.5) + floor(sg * 0.5) * 32.0 + floor(sb * 0.5) * 1024.0;" NL);
 		else
 			n += snprintf(b + n, 3072 - n,
-				"  float4 d = tex2D(tSnap, (fp + 0.5) / float2(512.0, 256.0));" NL
+				"  float4 d = tex2D(tSnap, vPos / float2(512.0, 256.0));" NL
 				"  float dp = floor(d.x * 255.0 + 0.5) + floor(d.y * 255.0 + 0.5) * 256.0;" NL
 				"  %s" NL
 				"  if (dp >= 32768.0) {" NL

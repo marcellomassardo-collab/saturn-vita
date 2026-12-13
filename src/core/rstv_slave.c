@@ -14,6 +14,7 @@ unsigned rstv_slave_busy_us, rstv_slave_wait_us, rstv_slave_lockwait_us, rstv_sl
 #if defined(RSTV) && defined(__arm__)
 
 #include <pthread.h>
+#include <stdint.h>
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
@@ -33,6 +34,12 @@ static int s_started;
 static pthread_mutex_t s_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_cond = PTHREAD_COND_INITIALIZER;
 
+static int getenv_vita_slave2(void)
+{
+	FILE *f = fopen("ux0:data/saturn/slavecpu2", "r");
+	if (f) fclose(f);
+	return f != NULL;
+}
 static u64 now_us(void)
 {
 	struct timespec ts;
@@ -46,8 +53,20 @@ static volatile u32 s_next, s_serving;
 static volatile u32 s_owner;
 static int s_depth;
 
+/* diag: lock wait (us) and takes by caller, both threads */
+#define LKS 16
+static void *s_lk_site[LKS]; static unsigned s_lk_wait[LKS], s_lk_n[LKS], s_lk_slave[LKS];
+unsigned rstv_hle_kind_slave[32];
+static void lk_note(void *site, unsigned us, int slave)
+{
+	int i;
+	for (i = 0; i < LKS && s_lk_site[i] && s_lk_site[i] != site; i++) {}
+	if (i == LKS) return;
+	s_lk_site[i] = site; s_lk_wait[i] += us; s_lk_n[i]++; s_lk_slave[i] += slave;
+}
 void rstv_io_lock(void)
 {
+	void *const site = __builtin_return_address(0);
 	const u32 me = rstv_thread_tp();
 	if (s_owner == me) {
 		s_depth++;
@@ -64,7 +83,9 @@ void rstv_io_lock(void)
 			} else
 				__asm__ volatile("" ::: "memory");
 		}
-		rstv_slave_lockwait_us += (unsigned)(now_us() - t0);
+		const unsigned w = (unsigned)(now_us() - t0);
+		rstv_slave_lockwait_us += w;
+		lk_note(site, w, me == rstv_slave_tp); /* diag: only the takes that waited */
 	}
 	__sync_synchronize();
 	s_owner = me;
@@ -154,7 +175,11 @@ static void *slave_thread(void *arg)
 {
 	(void)arg;
 #ifdef __vita__
-	sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_2);
+	{ // the fourth core when the system lets us have it (the slave then has a core of its own), else CPU2
+		extern int rstv_cpu3_usable(void);
+		const int c3 = rstv_cpu3_usable() && !getenv_vita_slave2();
+		sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), c3 ? 0x80000 /* CPU3 */ : SCE_KERNEL_CPU_MASK_USER_2);
+	}
 	sceKernelChangeThreadPriority(sceKernelGetThreadId(), 64);
 #endif
 	rstv_slave_tp = rstv_thread_tp();
@@ -303,6 +328,15 @@ void rstv_slave_frame_end(void)
 
 void rstv_slave_debug(char *out, int size)
 {
+	{ /* "lk site:waitus/takes/slavetakes" for the last second, then reset */
+		int n = snprintf(out, size, " base %x", (unsigned)(uintptr_t)&rstv_io_lock);
+		for (int i = 0; i < LKS && s_lk_site[i] && n < size - 40; i++)
+			n += snprintf(out + n, size - n, " %x:%u/%u/%u", (unsigned)(uintptr_t)s_lk_site[i], s_lk_wait[i] / 60, s_lk_n[i] / 60, s_lk_slave[i] / 60);
+		for (int k = 0; k < 32 && n < size - 20; k++)
+			if (rstv_hle_kind_slave[k]) n += snprintf(out + n, size - n, " K%d:%u", k, rstv_hle_kind_slave[k] / 60), rstv_hle_kind_slave[k] = 0;
+		for (int i = 0; i < LKS; i++) { s_lk_site[i] = 0; s_lk_wait[i] = s_lk_n[i] = s_lk_slave[i] = 0; }
+		return;
+	}
 	snprintf(out, size, "posted %u done %u waiting %d idle %d kick %d lock %u/%u owner %08x (slave %08x) depth %d",
 		(unsigned)s_posted, (unsigned)s_done, s_waiting, s_idle, s_kick, (unsigned)s_next, (unsigned)s_serving, (unsigned)s_owner, (unsigned)rstv_slave_tp, s_depth);
 }

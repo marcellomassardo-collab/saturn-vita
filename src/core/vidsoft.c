@@ -34,6 +34,7 @@
 #include "rstv_capture.h"
 #include "rstv_vdp1rec.h"
 static void rstv_v1_unsupported(unsigned why);
+static void rstv_v1_dirty_reset(void);
 static void rstv_v1pat_reset(void);
 extern u8 rstv_v1_erase_pend[2], rstv_v1_erase_pend_gpu[2], rstv_v1_dropped_erase[2];
 extern int rstv_vdp1_back_idx;
@@ -1500,8 +1501,8 @@ int Rbg0CheckRam(Vdp2* regs)
 /* ReST-V: record RBG0 for the GPU rotation renderer (ADR-016) instead of drawing it. Returns 1 when recorded.
    Supported: tile mode, parameter A or B only, line coefficients (or none) with modes 0-2, no windows,
    no rotation line colour, 16/256 palette colours or RGB555. Everything else is drawn by the CPU as before. */
-int rstv_rbg_unrot_on = 1; /* ADR-083; 0: ux0:data/restv/norbgunrot */
-int rstv_rbg_perdot_on = 1; /* ADR-242; 0: ux0:data/restv/noperdot (debug builds) */
+int rstv_rbg_unrot_on = 1; /* ADR-083; 0: ux0:data/saturn/norbgunrot */
+int rstv_rbg_perdot_on = 1; /* ADR-242; 0: ux0:data/saturn/noperdot (debug builds) */
 volatile int rstv_rbg_unrot_seen; /* ADR-083 diagnostics: frames captured as unrotated (the frontend can take a picture) */
 /* ADR-242/250: map position and coefficient MSB of dot i (Vdp2DrawRotationFP's per-dot coefficient read; the line
    end i = W takes the last dot's coefficient) */
@@ -1683,7 +1684,9 @@ static int rstv_capture_rotation(vdp2draw_struct *info, vdp2rotationparameterfp_
    rstv_rot_dbg[0] = p->deltaKAx; rstv_rot_dbg[1] = p->deltaKAst; rstv_rot_dbg[2] = p->coefmode; rstv_rot_dbg[3] = (int)p->KAst;
    rstv_rot_why = (info->isbitmap && !(info->colornumber <= 1 || info->colornumber == 3) ? 1 : 0) |
       ((regs->RPMD & 3) == 3 && (regs->WCTLD & 0x20) ? 0x800 : 0) | ((regs->RPMD & 3) == 2 && !(p->coefenab && p->deltaKAx == 0) ? 2 : 0) |
-      ((info->wctl & 0x20) ? 4 : 0) |
+      /* the sprite window alone is tested per pixel by the GPU compose shader (as the NBGs, ADR-161; Sonic R's floor: 35 ms a
+         frame on the CPU); with W0/W1 as well it stays on the CPU */
+      ((info->wctl & 0x20) && (info->wctl & 0x0a) ? 4 : 0) |
       /* coefficient line colours only matter when RBG0 takes the line colour screen (LNCLEN bit 4; dnmtdeka sets
          KTCTL 0x11 with LNCLEN 0: RBG0 went to the CPU, 27 ms a frame) */
       ((regs->KTCTL & 0x1010) && (regs->LNCLEN & 0x10) ? 8 : 0) | (info->specialprimode == 2 ? 16 : 0) | (vdp2_x_hires ? 32 : 0) |
@@ -1763,6 +1766,7 @@ static int rstv_capture_rotation(vdp2draw_struct *info, vdp2rotationparameterfp_
    }
 
    c->captured = 1;
+   c->swin = (info->wctl & 0x20) ? ((info->wctl & 0x10) ? 2 : 1) : 0;
    c->colornumber = info->colornumber;
    c->transparencyenable = info->transparencyenable;
    c->patterndatasize = info->patterndatasize;
@@ -3479,6 +3483,7 @@ void VIDSoftVdp1DrawStart()
          rstv_v1n = 0;
          rstv_v1unsup = 0;
          rstv_v1_ccn = 0;
+         rstv_v1_dirty_reset();
          rstv_v1pat_reset();
       }
       /* ADR-100: hi-res 8-bit / double interlace lists are drawn by the GPU at half size (rstv_hires_half) */
@@ -3550,7 +3555,7 @@ void VIDSoftVdp1DrawStart()
                        rstv_v1list[k].y[2], rstv_v1list[k].x[3], rstv_v1list[k].y[3]);
       }
 #ifdef __vita__
-      { /* diag (Vita ux0:data/restv/v1log): one UDP line per recorded list */
+      { /* diag (Vita ux0:data/saturn/v1log): one UDP line per recorded list */
          extern int rstv_v1log_n;
          extern void rstv_log_printf(const char *fmt, ...);
          extern unsigned rstv_v1log_from, rstv_v1log_to;
@@ -4847,6 +4852,7 @@ void rstv_vdp1rec_reset(void)
    rstv_v1fb_seen = rstv_v1fb_writes;
    rstv_v1fb_until = 0;
    rstv_v1rec = rstv_v1unsup = rstv_v1n = rstv_v1_ccn = 0;
+   rstv_v1_dirty_reset();
    rstv_v1ready = rstv_v1ready_target = rstv_vdp1_back_idx = 0;
    rstv_vdp1_gpu_on = 0;
    rstv_vdp1_gpu_drawn[0] = rstv_vdp1_gpu_drawn[1] = 0;
@@ -4884,12 +4890,76 @@ void rstv_vdp1_vbe_erase(void)
 void rstv_vdp1_mode_change(void) { rstv_v1_erase_pend[0] = rstv_v1_erase_pend[1] = rstv_v1_erase_pend_gpu[0] = rstv_v1_erase_pend_gpu[1] = 2; }
 int rstv_v1list_fmt;
 unsigned rstv_v1_gpu_frames, rstv_v1_cpu_frames, rstv_v1_why;
-int rstv_v1_force_cpu; // diag (Vita ux0:data/restv/v1cpu): VDP1 always on the CPU
+int rstv_v1_force_cpu; // diag (Vita ux0:data/saturn/v1cpu): VDP1 always on the CPU
 
 static void rstv_v1_unsupported(unsigned why)
 {
    rstv_v1unsup = 1;
    rstv_v1_why = why;
+}
+
+/* Where the framebuffer changed since the last copy of it (16 x 16 tiles): a command that reads the framebuffer needs a
+   new copy only if it touches one of those. Hundreds of half-transparent polygons that do not overlap share one copy
+   (they all counted before, and a frame with more than 8 went to the CPU: Gex) */
+static u64 rstv_v1_dirty[32];
+static s16 rstv_v1_drect[512][4]; /* the rectangles themselves (tiles only say where to look); -1 = all of it */
+static int rstv_v1_dn = -1;
+static int rstv_v1_dirty_msb; /* the last item was an MSB-on one */
+static void rstv_v1_dirty_reset(void) { memset(rstv_v1_dirty, 0xFF, sizeof(rstv_v1_dirty)); rstv_v1_dirty_msb = 0; rstv_v1_dn = -1; }
+static void rstv_v1_copy_plan(RstvV1Item *it)
+{
+   const int nc = it->kind == RSTV_V1_LINE ? 2 : 4, cc = it->pmod & 7, msb = (it->pmod & 0x8000) != 0;
+   const int reads = it->kind != RSTV_V1_LINE && (msb || cc == 1 || cc == 3);
+   int x0 = it->x[0], x1 = x0, y0 = it->y[0], y1 = y0, k, hit = 0;
+   for (k = 1; k < nc; k++)
+   {
+      if (it->x[k] < x0) x0 = it->x[k];
+      if (it->x[k] > x1) x1 = it->x[k];
+      if (it->y[k] < y0) y0 = it->y[k];
+      if (it->y[k] > y1) y1 = it->y[k];
+   }
+   if (!it->axis) { x0--; y0--; x1++; y1++; }
+   if (x0 < it->clip[0]) x0 = it->clip[0];
+   if (y0 < it->clip[1]) y0 = it->clip[1];
+   if (x1 > it->clip[2]) x1 = it->clip[2];
+   if (y1 > it->clip[3]) y1 = it->clip[3];
+   if (x0 < 0) x0 = 0;
+   if (y0 < 0) y0 = 0;
+   if (x1 > 1023) x1 = 1023;
+   if (y1 > 511) y1 = 511;
+   it->snap = 0;
+   if (x0 > x1 || y0 > y1)
+      return;
+   {
+      const int a = x0 >> 4, b = x1 >> 4;
+      const u64 m = (b - a == 63 ? ~0ULL : ((1ULL << (b - a + 1)) - 1)) << a;
+      if (reads)
+      {
+         for (k = y0 >> 4; k <= y1 >> 4; k++)
+            hit |= (rstv_v1_dirty[k] & m) != 0;
+         if (hit && rstv_v1_dn >= 0)
+            for (hit = 0, k = 0; k < rstv_v1_dn && !hit; k++)
+               hit = x0 <= rstv_v1_drect[k][2] && x1 >= rstv_v1_drect[k][0] && y0 <= rstv_v1_drect[k][3] && y1 >= rstv_v1_drect[k][1];
+         if (hit && !(msb && rstv_v1_dirty_msb)) /* setting bit 15 twice is the same */
+         {
+            it->snap = 1;
+            memset(rstv_v1_dirty, 0, sizeof(rstv_v1_dirty));
+            rstv_v1_dn = 0;
+            if (++rstv_v1_ccn > RSTV_V1_CC_MAX)
+               rstv_v1_unsupported(3);
+         }
+      }
+      rstv_v1_dirty_msb = msb;
+      if (rstv_v1_dn == 512)
+         rstv_v1_dirty_reset(); /* (too many: the next one copies) */
+      else if (rstv_v1_dn >= 0)
+      {
+         s16 *q = rstv_v1_drect[rstv_v1_dn++];
+         q[0] = (s16)x0; q[1] = (s16)y0; q[2] = (s16)x1; q[3] = (s16)y1;
+      }
+      for (k = y0 >> 4; k <= y1 >> 4; k++)
+         rstv_v1_dirty[k] |= m;
+   }
 }
 
 /* Clip rectangle and commit of the item at rstv_v1list[rstv_v1n]: system clip, intersected with the user clip
@@ -4926,6 +4996,7 @@ static void rstv_v1_commit(int pmod, Vdp1 *regs)
          if (o != it)
             *o = *it;
          o->clip[0] = (s16)band[k][0]; o->clip[1] = (s16)band[k][1]; o->clip[2] = (s16)band[k][2]; o->clip[3] = (s16)band[k][3];
+         rstv_v1_copy_plan(o);
          rstv_v1n++;
       }
       return;
@@ -4938,6 +5009,7 @@ static void rstv_v1_commit(int pmod, Vdp1 *regs)
       if (regs->userclipY2 < cy2) cy2 = regs->userclipY2;
    }
    it->clip[0] = (s16)cx1; it->clip[1] = (s16)cy1; it->clip[2] = (s16)cx2; it->clip[3] = (s16)cy2;
+   rstv_v1_copy_plan(it);
    rstv_v1n++;
 }
 
@@ -4979,12 +5051,11 @@ static void rstv_v1rec_quad(s16 tl_x, s16 tl_y, s16 bl_x, s16 bl_y, s16 tr_x, s1
    if (pmod & 0x8000) {
       /* ADR-118: MSB on sets bit 15 of the framebuffer pixel: the GPU renderer reads the framebuffer copy too (ADR-115).
          A run of MSB-on commands needs one copy (setting a bit twice is the same), so only a run's first one counts */
-      const int run = rstv_v1n > 0 && (rstv_v1list[rstv_v1n - 1].pmod & 0x8000);
-      if (!rstv_v1_cc_ok || (rstv_v1list_fmt & 4) || (!run && ++rstv_v1_ccn > RSTV_V1_CC_MAX)) { rstv_v1_unsupported(2); return; }
+      if (!rstv_v1_cc_ok || (rstv_v1list_fmt & 4)) { rstv_v1_unsupported(2); return; }
    }
    else if ((pmod & 7) != 0 && (pmod & 7) != 4) { /* shadow / half luminance / half transparency */
       /* ADR-115: the GPU renderer reads a copy of the framebuffer for these (one copy per run), so only a few a frame */
-      if ((pmod & 7) > 3 || !rstv_v1_cc_ok || (rstv_v1list_fmt & 4) || ++rstv_v1_ccn > RSTV_V1_CC_MAX) { rstv_v1_unsupported(3); return; }
+      if ((pmod & 7) > 3 || !rstv_v1_cc_ok || (rstv_v1list_fmt & 4)) { rstv_v1_unsupported(30 + (pmod & 7)); return; }
    }
    if (cmode > 5) { rstv_v1_unsupported(5); return; }
    if ((pmod & 7) == 4 && shape <= 3 && cmode != 5 && cmode != 1) { rstv_v1_unsupported(6); return; } /* palette gouraud */

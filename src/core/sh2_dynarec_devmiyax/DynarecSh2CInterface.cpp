@@ -688,7 +688,6 @@ void memSetLong(u32 addr , u32 data )
 
 u8 memGetByte(u32 addr)
 {
-  dynaLock();
   u8 val;
   u32 cycle = 0;
   
@@ -699,17 +698,16 @@ u8 memGetByte(u32 addr)
     RSTV_HCNT(0);
     val = T2ReadByte(LowWram, addr & 0xFFFFF);
     if (addr & 0x20000000) DynarecSh2::Cur()->memcycle_ += 4;
-    dynaFree();
     return val;
     break;
     // High Memory
   case 0x06000000:
     val = T2ReadByte(HighWram, addr & 0xFFFFF);
     if (addr & 0x20000000) DynarecSh2::Cur()->memcycle_ += 2;
-    dynaFree();
     return val;
     break;
   }
+  dynaLock(); // ADR-136: devices only (work RAM reads above need no lock)
   RSTV_MEMCNT(addr);
   val = MappedMemoryReadByte(addr, &cycle);
   DynarecSh2::Cur()->memcycle_ += cycle;
@@ -719,7 +717,6 @@ u8 memGetByte(u32 addr)
  
 u16 memGetWord(u32 addr)
 {
-  dynaLock();
   u16 val;
   u32 cycle = 0;
 
@@ -730,17 +727,16 @@ u16 memGetWord(u32 addr)
     RSTV_HCNT(0);
     val = T2ReadWord(LowWram, addr & 0xFFFFF);
     if (addr & 0x20000000) DynarecSh2::Cur()->memcycle_ += 4;
-    dynaFree();
     return val;
     break;
     // High Memory
   case 0x06000000:
     val = T2ReadWord(HighWram, addr & 0xFFFFF);
     if (addr & 0x20000000) DynarecSh2::Cur()->memcycle_ += 2;
-    dynaFree();
     return val;
     break;
   }
+  dynaLock(); // ADR-136: devices only (work RAM reads above need no lock)
   RSTV_MEMCNT(addr);
   val = MappedMemoryReadWord(addr, &cycle);
   DynarecSh2::Cur()->memcycle_ += cycle;
@@ -750,7 +746,6 @@ u16 memGetWord(u32 addr)
 
 u32 memGetLong(u32 addr)
 {
-  dynaLock();
   u32 val;
   u32 cycle = 0;
   switch (addr & 0xDFF00000)
@@ -760,17 +755,16 @@ u32 memGetLong(u32 addr)
     RSTV_HCNT(0);
     val = T2ReadLong(LowWram, addr & 0xFFFFF);
     if (addr & 0x20000000) DynarecSh2::Cur()->memcycle_ += 4;
-    dynaFree();
     return val;
     break;
     // High Memory
   case 0x06000000:
     val = T2ReadLong(HighWram, addr & 0xFFFFF);
     if (addr & 0x20000000) DynarecSh2::Cur()->memcycle_ += 2;
-    dynaFree();
     return val;
     break;
   }
+  dynaLock(); // ADR-136: devices only (work RAM reads above need no lock)
   RSTV_MEMCNT(addr);
   val = MappedMemoryReadLong(addr, &cycle);
   DynarecSh2::Cur()->memcycle_ += cycle;

@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-// ---- settings (ux0:data/restv/settings.cfg, per-game <set>_game.cfg, favorites favorites.cfg; same key=value as Reirem) ----
+// ---- settings (ux0:data/saturn/settings.cfg, per-game <set>_game.cfg, favorites favorites.cfg; same key=value as Reirem) ----
 // Vita buttons that can be picked (cycled with left/right on the options screen). RSTV_KEY_NONE = none
 enum {
 	RSTV_KEY_CROSS, RSTV_KEY_CIRCLE, RSTV_KEY_SQUARE, RSTV_KEY_TRIANGLE,
@@ -31,7 +31,7 @@ enum { RSTV_FILTER_SMOOTH, RSTV_FILTER_SHARP, RSTV_FILTER_COUNT };
 // scanlines: CRT types follow game lines, PX types use screen pixel spacing
 enum { RSTV_SCAN_OFF, RSTV_SCAN_CRT_SOFT, RSTV_SCAN_CRT_SHARP, RSTV_SCAN_PX2, RSTV_SCAN_PX3, RSTV_SCAN_PX4, RSTV_SCAN_COUNT };
 enum { RSTV_SCAN_LIGHT, RSTV_SCAN_MEDIUM, RSTV_SCAN_HEAVY, RSTV_SCAN_STRENGTH_COUNT };
-// outside the game screen (4:3 / integer): black, artwork (ux0:data/restv/artwork/<set>.png|jpg|bmp), solid color
+// outside the game screen (4:3 / integer): black, artwork (ux0:data/saturn/artwork/<set>.png|jpg|bmp), solid color
 enum { RSTV_BORDER_BLACK, RSTV_BORDER_ARTWORK, RSTV_BORDER_COLOR, RSTV_BORDER_MARQUEE, RSTV_BORDER_COUNT }; // (MARQUEE: ADR-238)
 // screen rotation (ADR-190): Auto = vertical games upright on the landscape screen; Vertical L / R = upright with the Vita
 // turned left (right edge up) / right (left edge up), directions turned with it
@@ -152,7 +152,7 @@ void rstv_loading_prepare(void); // the loading screen's background, decoded and
 void rstv_touch_overlay_update(int hidden);
 void rstv_fps_update(float fps, unsigned frame); // every frame (display refreshed every 0.1 s)
 
-// test (ux0:data/restv/menutest): draw each menu page, notice and FPS box to ux0:data/restv/menu_<name>.ppm
+// test (ux0:data/saturn/menutest): draw each menu page, notice and FPS box to ux0:data/saturn/menu_<name>.ppm
 void rstv_menu_selftest(void);
 
 // start screen game select (ADR-096·126, Reirem list): board tabs, SELECT filter (Playable/All/Favorites), □ favorite, START options,

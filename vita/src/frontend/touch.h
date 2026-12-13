@@ -15,7 +15,7 @@ enum { RSTV_TKEY_UP = 8, RSTV_TKEY_DOWN, RSTV_TKEY_LEFT, RSTV_TKEY_RIGHT, RSTV_T
 
 typedef struct { int16_t x, y, w, h, key; } RstvTouchArea; // screen pixels (960x544)
 
-void rstv_touch_init(void);                 // start sampling, read the layout (ux0:data/restv/touch.cfg)
+void rstv_touch_init(void);                 // start sampling, read the layout (ux0:data/saturn/touch.cfg)
 int rstv_touch_count(void);
 RstvTouchArea *rstv_touch_area(int i);
 int rstv_touch_add(int x, int y, int w, int h, int key); // index of the new area (-1: no memory)

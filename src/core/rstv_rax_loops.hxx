@@ -1107,7 +1107,7 @@ static RAX_AI int rax_nl_try(adsp21xx_device *c, uint32_t pc)
 	if (rstv_rax_act_on) rstv_rax_act = 5;
 	const int ins = res.ins;
 #if defined(__vita__)
-	if (rstv_raxnl_prof) { // diag (ux0:data/restv/raxnlprof): time of each loop's runs on the device
+	if (rstv_raxnl_prof) { // diag (ux0:data/saturn/raxnlprof): time of each loop's runs on the device
 		static unsigned long long lr[RAX_NLN], lins[RAX_NLN], lus[RAX_NLN];
 		lr[li - 1]++;
 		lins[li - 1] += (unsigned)ins;

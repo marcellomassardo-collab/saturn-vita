@@ -20,6 +20,7 @@
 
 #include "frontend/audio.h"
 #include "frontend/cheats.h"
+#include "frontend/saturn_list.h"
 #include <math.h>
 #include "platform/log.h"
 #include "video/video.h"
@@ -34,8 +35,42 @@ SH2Interface_struct *SH2CoreList[] = { &SH2Interpreter, &SH2Dyn, NULL };
 #else
 SH2Interface_struct *SH2CoreList[] = { &SH2Interpreter, NULL };
 #endif
-PerInterface_struct *PERCoreList[] = { &PERDummy, NULL };
-CDInterface *CDCoreList[] = { &DummyCD, NULL };
+// ---- Saturn: control pad, CD, BIOS ----
+static int s_saturn;
+static int sat_per_init(void)
+{
+	PerPortReset();
+	void *pad = PerPadAdd(&PORTDATA1);
+	for (int k = PERPAD_UP; k <= PERPAD_Z; k++)
+		PerSetKey(k, k, pad);
+	return 0;
+}
+static void sat_nop(void) {}
+static int sat_run(void) { return YabauseExec(); }
+static u32 sat_perscan(u32 f) { (void)f; return 0; }
+static void sat_keyname(u32 k, char *n, int size) { (void)k; (void)n; (void)size; }
+static PerInterface_struct PERSaturn = { 2, "saturn", sat_per_init, sat_nop, sat_run, sat_perscan, 0, sat_nop, sat_keyname };
+static void sat_key(int on, int k)
+{
+	if (on) PerKeyDown(k); else PerKeyUp(k);
+}
+static void sat_inputs(uint16_t p, uint8_t system)
+{
+	sat_key(p & STV_IN_UP, PERPAD_UP);
+	sat_key(p & STV_IN_DOWN, PERPAD_DOWN);
+	sat_key(p & STV_IN_LEFT, PERPAD_LEFT);
+	sat_key(p & STV_IN_RIGHT, PERPAD_RIGHT);
+	sat_key(p & STV_IN_B1, PERPAD_A);
+	sat_key(p & STV_IN_B2, PERPAD_B);
+	sat_key(p & STV_IN_B3, PERPAD_C);
+	sat_key(p & STV_IN_B4, PERPAD_X);
+	sat_key(p & STV_IN_B5, PERPAD_Y);
+	sat_key(p & STV_IN_B6, PERPAD_Z);
+	sat_key(system & STV_SYS_START1, PERPAD_START);
+}
+PerInterface_struct *PERCoreList[] = { &PERDummy, &PERSaturn, NULL };
+extern CDInterface ISOCD;
+CDInterface *CDCoreList[] = { &DummyCD, &ISOCD, NULL };
 VideoInterface_struct *VIDCoreList[] = { &VIDSoft, NULL };
 M68K_struct *M68KCoreList[] = { &M68KMusashi, NULL };
 
@@ -170,7 +205,7 @@ void YuiSwapBuffers(void)
 }
 
 // ADR-228: Ari64 only for the sets where it was measured faster and checked (the rest keep devmiyax, which already
-// runs them at 60 fps): ux0:data/restv/ari64 = every set (test), noari64 = none
+// runs them at 60 fps): ux0:data/saturn/ari64 = every set (test), noari64 = none
 int rstv_emu_uses_ari64(const char *romset)
 {
 #if defined(RSTV_DYNAREC) && defined(RSTV_ARI64)
@@ -180,9 +215,9 @@ int rstv_emu_uses_ari64(const char *romset)
 	for (unsigned k = 0; k < sizeof(ari_sets) / sizeof(ari_sets[0]); k++)
 		if (!strcmp(romset, ari_sets[k]))
 			ari = 1;
-	if (sceIoGetstat("ux0:data/restv/ari64", &st) >= 0)
+	if (sceIoGetstat("ux0:data/saturn/ari64", &st) >= 0)
 		ari = 1;
-	if (sceIoGetstat("ux0:data/restv/noari64", &st) >= 0)
+	if (sceIoGetstat("ux0:data/saturn/noari64", &st) >= 0)
 		ari = 0;
 	return ari;
 #else
@@ -201,7 +236,7 @@ int rstv_emu_init(const char *rom_dir, const char *romset, int use_dynarec, char
 	if (use_dynarec)
 		yinit.sh2coretype = 3; // SH2CORE_DYNAMIC (devmiyax)
 #ifdef RSTV_ARI64
-	{ // ADR-222 trial: ux0:data/restv/ari64 = the Ari64 recompiler instead
+	{ // ADR-222 trial: ux0:data/saturn/ari64 = the Ari64 recompiler instead
 		SceIoStat st;
 		int ari = rstv_emu_uses_ari64(romset);
 		{ // (not enough code memory left for Ari64 in this process: devmiyax; main.c restarts the app first, ADR-229)
@@ -213,15 +248,15 @@ int rstv_emu_init(const char *rom_dir, const char *romset, int use_dynarec, char
 		if (use_dynarec && ari)
 			yinit.sh2coretype = 2;
 		extern int ari_chkm_on; // (diag: the master block check, see sh2_dynarec.c ari_chk_master)
-		ari_chkm_on = sceIoGetstat("ux0:data/restv/arichkm", &st) >= 0;
+		ari_chkm_on = sceIoGetstat("ux0:data/saturn/arichkm", &st) >= 0;
 		extern int ari_nolit;
-		ari_nolit = sceIoGetstat("ux0:data/restv/arinolit", &st) >= 0;
+		ari_nolit = sceIoGetstat("ux0:data/saturn/arinolit", &st) >= 0;
 		extern int ari_slaveint;
-		ari_slaveint = sceIoGetstat("ux0:data/restv/arislaveint", &st) >= 0;
+		ari_slaveint = sceIoGetstat("ux0:data/saturn/arislaveint", &st) >= 0;
 		extern int ari_chks_on;
-		ari_chks_on = sceIoGetstat("ux0:data/restv/arichks", &st) >= 0;
+		ari_chks_on = sceIoGetstat("ux0:data/saturn/arichks", &st) >= 0;
 		extern int ari_noidle_s;
-		ari_noidle_s = sceIoGetstat("ux0:data/restv/arinosidle", &st) >= 0;
+		ari_noidle_s = sceIoGetstat("ux0:data/saturn/arinosidle", &st) >= 0;
 	}
 #endif
 #else
@@ -232,13 +267,29 @@ int rstv_emu_init(const char *rom_dir, const char *romset, int use_dynarec, char
 	yinit.m68kcoretype = M68KCORE_MUSASHI;
 	yinit.cdcoretype = CDCORE_DUMMY;
 	yinit.carttype = CART_NONE;
-	yinit.buppath = "ux0:data/restv/bup.bin";
+	yinit.buppath = "ux0:data/saturn/bup.bin";
 	yinit.videoformattype = VIDEOFORMATTYPE_NTSC;
 	yinit.clocksync = 1;
 	yinit.use_new_scsp = 1;
 	yinit.scsp_sync_count_per_frame = 1;
 	yinit.stv_rom_dir = rom_dir;
 	yinit.stv_romset = romset;
+	s_saturn = !strncmp(romset, "sat_", 4);
+	if (s_saturn) {
+		const char *cue = sat_cue(romset);
+		if (!cue) {
+			snprintf(err, errlen, "no disc %s", romset);
+			return -1;
+		}
+		const char *bios = sat_bios(cue);
+		yinit.stv_rom_dir = yinit.stv_romset = NULL;
+		yinit.percoretype = 2;
+		yinit.cdcoretype = CDCORE_ISO;
+		yinit.cdpath = cue;
+		yinit.biospath = bios;
+		yinit.regionid = 0;
+		RSTV_LOG("saturn: disc %s bios %s", cue, bios ? bios : "none");
+	}
 	int r = YabauseInit(&yinit);
 	if (r != 0) {
 		snprintf(err, errlen, "YabauseInit %d (%s)", r, romset);
@@ -266,16 +317,19 @@ void rstv_emu_shutdown(void)
 void rstv_emu_run_frame(uint16_t p1, uint16_t p2, uint8_t system)
 {
 	extern void rstv_v1watch_frame(void);
-	StvIoSetInputs(p1, p2, system);
+	if (s_saturn)
+		sat_inputs(p1, system);
+	else
+		StvIoSetInputs(p1, p2, system);
 	YabauseExec();
 	rstv_v1watch_frame();
 	rstv_cheats_frame();
 	if ((yabsys.frame_count & 127) == 0)
 		rstv_log_flush(); // diag file (logfile flag)
-	// diag: ux0:data/restv/pclog = "from to" frames: master/slave PC and PR after each frame in that range
+	// diag: ux0:data/saturn/pclog = "from to" frames: master/slave PC and PR after each frame in that range
 	static int pl_from = -2, pl_to;
 	if (pl_from == -2) {
-		FILE *pf = fopen("ux0:data/restv/pclog", "r");
+		FILE *pf = fopen("ux0:data/saturn/pclog", "r");
 		pl_from = -1;
 		if (pf) {
 			if (fscanf(pf, "%d %d", &pl_from, &pl_to) != 2)

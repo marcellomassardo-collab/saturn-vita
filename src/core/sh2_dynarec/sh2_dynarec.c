@@ -9071,7 +9071,7 @@ int * maxlinecount_p = &yabsys.MaxLineCount;
 void * NumberOfInterruptsOffset = &((SH2_struct *)0)->NumberOfInterrupts;
 
 // ReST-V diag (ADR-222): the master check, blocks starting in [ari_chkm_lo, ari_chkm_hi) only (Vita: the flag file
-// ux0:data/restv/arichkm; the cottonbm wrong jump comes from 0602f508): each such block is run again in the
+// ux0:data/saturn/arichkm; the cottonbm wrong jump comes from 0602f508): each such block is run again in the
 // interpreter from the same registers up to the PC the block left at (memory side effects run twice)
 u32 ari_chkm_lo = 0x06000000, ari_chkm_hi = 0x06080000, ari_chkm_from = 15880;
 int ari_chkm_on;

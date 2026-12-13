@@ -56,7 +56,7 @@ typedef struct {
 	unsigned long long t_core;  // vidsoft (capture + CPU layers)
 	unsigned long long t_copy;  // palette/line/sprite/VRAM copy
 	unsigned long long t_fill;  // Titan buffer -> layer texture
-	unsigned long long t_gpu;   // with ux0:data/restv/gpufinish: until glFinish right after composite (approx. GPU time)
+	unsigned long long t_gpu;   // with ux0:data/saturn/gpufinish: until glFinish right after composite (approx. GPU time)
 	unsigned long long t_gpu_nbg; // same method, up to the NBG layer pass
 	unsigned long long t_gpu_layer[5]; // per-layer-pass GPU time with gpufinish (N3 N2 N1 N0 R0)
 	unsigned long long t_quad;  // cell quad build (incl. atlas update)

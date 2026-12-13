@@ -154,7 +154,7 @@ typedef struct {
 
 // ADR-057: GPU layers whose inputs did not change are not drawn again. Eligible layers draw into one cache texture per
 // layer (not the per-set texture the CPU may write); the key covers their vertices, settings and palette, and a generation
-// that moves whenever the character atlas, the RBG page cache or the VRAM copy changes. ux0:data/restv/noreuse: off
+// that moves whenever the character atlas, the RBG page cache or the VRAM copy changes. ux0:data/saturn/noreuse: off
 static GxTex *s_lcache[NUM_BG];
 static uint32_t s_lkey[NUM_BG], s_cgen = 1, s_rbgq_dec_seen;
 static int s_lvalid[NUM_BG], s_reuse_on;
@@ -250,7 +250,7 @@ static const char *s_fs_pci =
 
 #define ROWS_W 64
 
-// comparison capture: at the frame numbers in ux0:data/restv/shot.txt (one per line), save both GPU and CPU composite as PPM
+// comparison capture: at the frame numbers in ux0:data/saturn/shot.txt (one per line), save both GPU and CPU composite as PPM
 #define MAX_SHOTS 16
 static unsigned s_shot_frames[MAX_SHOTS];
 static int s_shots;
@@ -261,7 +261,7 @@ extern pixel_t *dispbuffer;
 
 static void load_shot_list(void)
 {
-	FILE *f = fopen("ux0:data/restv/shot.txt", "r");
+	FILE *f = fopen("ux0:data/saturn/shot.txt", "r");
 	if (!f)
 		return;
 	unsigned v;
@@ -288,14 +288,22 @@ static int s_cur = -1; // set filled by draw_screens
 static GxTex *s_out_tex[NSETS];
 static int file_exists_q(const char *path);
 static GxProg *s_prog, *s_prog_fast;
-static GxProg *s_prog_ovr;   // experiment: composite everything with the source in ux0:data/restv/cmpoverride.cg (GPU time measurement)
+static GxProg *s_prog_ovr;   // experiment: composite everything with the source in ux0:data/saturn/cmpoverride.cg (GPU time measurement)
 static GxParam s_loc_ovr[64];
 static GxProg *s_prog_exp; // for measurement
 static int s_cmp_exp;
 static GxProg *s_prog_v1;      // VDP1 GPU renderer (ADR-023): variant 0 (others in s_v1prog)
 static GxProg *s_v1prog[V1GPU_VARIANTS];
 static GxParam s_v1loc[V1GPU_VARIANTS];
-int rstv_v1_fullsnap; // diag (ux0:data/restv/v1full): copy all VDP1 RAM a frame, recheck every texture
+int rstv_v1_fullsnap; // diag (ux0:data/saturn/v1full): copy all VDP1 RAM a frame, recheck every texture
+// native resolution: the VDP1 picture (polygons, sprites) and the final picture are drawn at twice the Saturn's
+// resolution (640x448); the VDP2 layers stay as they are. Off with ux0:data/saturn/lowres
+static int s_hr = 2;
+// automatic resolution: both sets of the textures that depend on it (index 0 = native, 1 = double), the ones in use
+// copied into s_v1rt / s_v1snap / s_out_tex. rstv_hr_want (main.c) asks for 1 or 2; switched at the start of a frame
+static GxTex *s_v1rt_hr[2][2], *s_v1snap_hr[2], *s_out_tex_hr[2][3];
+static int s_hr_both;       // 1 = both sets made (else the resolution stays fixed)
+int rstv_hr_want = 2, rstv_hr_now = 2, rstv_hr_fixed; // (fixed: ux0:data/saturn/lowres or hires)
 static GxTex *s_v1rt[2];       // 2 VDP1 framebuffers (front/back by rstv_vdp1_back_idx)
 static GxTex *s_v1atlas;       // sprite pattern cache (1024x1024 RGBA8)
 static GxTex *s_v1snap;        // ADR-115: VDP1 framebuffer copy read by shadow/half-transparency (512x256)
@@ -313,7 +321,7 @@ static u8 s_snap_cram[0x1000];
 static u8 *s_snap_vram;                 // 512KB
 static struct CellScrollData s_snap_cells[270]; // ADR-079: vertical cell scroll table of the snapshot
 static volatile int s_prep_capture;     // ADR-079: the worker runs the layer pass first
-static int s_capture_main;              // ADR-079: 1 = layer pass on the main thread (ux0:data/restv/capmain)
+static int s_capture_main;              // ADR-079: 1 = layer pass on the main thread (ux0:data/saturn/capmain)
 static void capture_layers(void);
 static u32 s_snap_vram_serial, s_snap_cram_serial = 0xFFFFFFFFu, s_snap_serial;
 static int s_snap_colormode, s_snap_valid;
@@ -323,14 +331,14 @@ static FrameSet *s_prep_s;
 static u8 *s_prep_front;
 static u64 s_prep_tp;
 static int s_prep_thread_ok;
-static int s_submit_thr; // worker thread goes up to GPU submit (ADR-029, disabled by ux0:data/restv/nosubmitthr)
+static int s_submit_thr; // worker thread goes up to GPU submit (ADR-029, disabled by ux0:data/saturn/nosubmitthr)
 static void gpu_submit(FrameSet *s, int oi, int on_worker);
 // VDP1 RAM / command list snapshot (ADR-025): s_v1snap_stamp is the serial when a page was copied (for the cache's 'changed' check)
 static u8 *s_v1snap_ram;
 static u32 s_v1snap_stamp[128], s_v1snap_serial;
 static int s_v1snap_valid, s_v1snap_n, s_v1snap_fmt; // fmt: ADR-100 (rstv_v1list_fmt)
 static RstvV1Item s_v1snap_list[RSTV_V1_MAX];
-static int s_shot_async; // test: with ux0:data/restv/shotasync, capture frames also go to the worker thread (no CPU comparison image)
+static int s_shot_async; // test: with ux0:data/saturn/shotasync, capture frames also go to the worker thread (no CPU comparison image)
 static gvdp2_stats s_stats;
 
 enum {
@@ -435,8 +443,10 @@ static const char *s_fs =
 	"  if (layerSw.x + layerSw.y + layerSw.z + layerSw.w > 0.5) {\n" // ADR-161: sprite window (sprite MSB) per layer
 	"    float4 sw = (sprE.z > 0.5) ? fetch(tSpr, float2(x, y), float2(512.0, 256.0)) : fetch(tSpr, float2(floor(x / 2.0), y), float2(256.0, 256.0));\n"
 	"    float b = step(127.5, (sprE.z > 0.5 || fmod(x, 2.0) < 0.5) ? sw.y : sw.w);\n"
-	"    float4 hd = step(abs(layerSw - 1.0), 0.5) * b + step(abs(layerSw - 2.0), 0.5) * (1.0 - b);\n"
+	"    float4 lsw = fmod(layerSw, 3.0); float rsw = floor(layerSw.x / 3.0);\n" // (x carries RBG0's mode times 3)
+	"    float4 hd = step(abs(lsw - 1.0), 0.5) * b + step(abs(lsw - 2.0), 0.5) * (1.0 - b);\n"
 	"    c3 *= 1.0 - hd.x; c2 *= 1.0 - hd.y; c1 *= 1.0 - hd.z; c0 *= 1.0 - hd.w;\n"
+	"    cr *= 1.0 - (step(abs(rsw - 1.0), 0.5) * b + step(abs(rsw - 2.0), 0.5) * (1.0 - b));\n"
 	"  }\n"
 	"  float p3 = fmod(c3.w, 8.0) * layerOn.x, p2 = fmod(c2.w, 8.0) * layerOn.y;\n"
 	"  float p1 = fmod(c1.w, 8.0) * layerOn.z, p0 = fmod(c0.w, 8.0) * layerOn.w, pr = fmod(cr.w, 8.0) * misc.x;\n"
@@ -735,8 +745,10 @@ static char *make_fs_fast_sw(void)
 		"  if (layerSw.x + layerSw.y + layerSw.z + layerSw.w > 0.5) {\n"
 		"    float4 sw = (sprE.z > 0.5) ? tex2D(tSpr, vUV) : tex2D(tSpr, float2((floor(x / 2.0) + 0.5) / 256.0, vUV.y));\n"
 		"    half b = step(127.5 / 255.0, (sprE.z > 0.5 || fmod(x, 2.0) < 0.5) ? sw.y : sw.w);\n"
-		"    half4 hd = step(abs(layerSw - 1.0), 0.5) * b + step(abs(layerSw - 2.0), 0.5) * (1.0 - b);\n"
+		"    half4 lsw = fmod(layerSw, 3.0); half rsw = floor(layerSw.x / 3.0);\n" // (x carries RBG0's mode times 3)
+		"    half4 hd = step(abs(lsw - 1.0), 0.5) * b + step(abs(lsw - 2.0), 0.5) * (1.0 - b);\n"
 		"    c3 *= 1.0 - hd.x; c2 *= 1.0 - hd.y; c1 *= 1.0 - hd.z; c0 *= 1.0 - hd.w;\n"
+		"    cr *= 1.0 - (step(abs(rsw - 1.0), 0.5) * b + step(abs(rsw - 2.0), 0.5) * (1.0 - b));\n"
 		"  }\n";
 	const char *p1 = strstr(s_fs_fast, sig_old), *p2 = strstr(s_fs_fast, at);
 	if (!p1 || !p2 || p2 < p1)
@@ -757,8 +769,8 @@ static char *make_fs_fast_sw(void)
 
 // ---- fast composite shader specialization (ADR-019) ----
 // compiles a source where the uniform components that pick branches (enabled layers, shadow/line screen, color calc mode, sprite format ...) are
-// replaced by constants of their current values. The shader compiler drops unused paths. Cached in the GXP cache (ux0:data/restv/shaders) by source hash, so
-// a config seen once loads directly on the next run. Not used if ux0:data/restv/nocmpspec exists
+// replaced by constants of their current values. The shader compiler drops unused paths. Cached in the GXP cache (ux0:data/saturn/shaders) by source hash, so
+// a config seen once loads directly on the next run. Not used if ux0:data/saturn/nocmpspec exists
 typedef struct {
 	char key[256];
 	volatile int state; // 0 waiting to compile, 1 binary ready (worker thread), 2 usable, 3 failed
@@ -882,7 +894,7 @@ static uint32_t fnv_str(const char *p)
 }
 
 // remember seen variants and preregister them at the start of the next run (ADR-035: first registration in game held the GXM lock for tens of ms, stutter)
-#define VARLIST_DIR "ux0:data/restv/shaders"
+#define VARLIST_DIR "ux0:data/saturn/shaders"
 static void cmp_variant_save(const char *key, const char *src)
 {
 	char path[128];
@@ -1281,7 +1293,7 @@ static GxTex *s_rbg_pages_b;  // ADR-067: map-order cell layout of the B map whe
 int rstv_rbg_half; // ADR-245: 0 = on for every game (was: the game table, RSTV_HACK_RBG_HALF), 1 on, 2 off (norbghalf)
 static GxTex *s_rbg_halftex;
 static RbgqState s_rbgq_b;
-static int s_rbg_dbg; // test: ux0:data/restv/rbgdbg (1 constant, 2 up to page table, 3 up to cell attrs)
+static int s_rbg_dbg; // test: ux0:data/saturn/rbgdbg (1 constant, 2 up to page table, 3 up to cell attrs)
 static uint8_t *s_atlas_px[2];
 static uint32_t s_atlas_copied; // rstv_vdp2_serial when the atlas was updated (0 = not yet)
 static uint16_t *s_qidx;        // GPU memory (quad indices, fixed)
@@ -1523,7 +1535,7 @@ static const char *s_fs_nbg =
 	"}\n";
 
 static unsigned s_gpu_finish_from; // frame to enable gpufinish at (0 = from the start)
-static int s_gpu_finish; // instrumentation: measure GPU time with gx_finish after composite (ux0:data/restv/gpufinish)
+static int s_gpu_finish; // instrumentation: measure GPU time with gx_finish after composite (ux0:data/saturn/gpufinish)
 static int s_gpu_floor;  // experiment: minimal shader work (all NBG lines off, composite layers and sprites off) -> measure fixed cost
 
 // clear layer texture (quad path): full NDC quad with transparent 0
@@ -2402,12 +2414,12 @@ static uint32_t bank_hash(const uint32_t *bk)
 // ADR-058: draw layer L through its plane cache. 0 = not suitable (the caller builds cell quads as before)
 static int s_plane_rej[4]; // diag: last reject point (perf line prej)
 #define PLANE_QN_MANY 3000
-static int s_plane_many = 1; // ADR-152 (ux0:data/restv/noplanemany = off)
+static int s_plane_many = 1; // ADR-152 (ux0:data/saturn/noplanemany = off)
 static int s_last_qn[4];   // ADR-152: cell quads the layer needed when it last went that way
-static int s_plane_fullw = 1; // ADR-080 (ux0:data/restv/noplanefull = per-row column ranges)
-static int s_plane_mag = 1;   // ADR-080 (ux0:data/restv/noplanemag = magnified lines as texel-run quads)
-static int s_plane_all; // experiment: ux0:data/restv/planeall = use the plane cache even for layers with identical lines
-static int s_plane_noidx;     // ADR-089 (ux0:data/restv/noplaneidx = colours in the plane, redrawn when CRAM changes)
+static int s_plane_fullw = 1; // ADR-080 (ux0:data/saturn/noplanefull = per-row column ranges)
+static int s_plane_mag = 1;   // ADR-080 (ux0:data/saturn/noplanemag = magnified lines as texel-run quads)
+static int s_plane_all; // experiment: ux0:data/saturn/planeall = use the plane cache even for layers with identical lines
+static int s_plane_noidx;     // ADR-089 (ux0:data/saturn/noplaneidx = colours in the plane, redrawn when CRAM changes)
 static int plane_prepare(FrameSet *s, int L, const RstvLayerCapture *c)
 {
 	const u64 pp0 = RSTV_PROF_T();
@@ -2911,9 +2923,52 @@ static void draw_end_work(int cur);
 static int s_end_defer, s_end_pend = -1; // ADR-186
 
 
+// diag (ux0:data/saturn/fdiag "from to"): one line a frame into ux0:data/saturn/fdiag.txt, written once after "to"
+static int s_fd_on = -1;
+int s_bgon_major = 1;
+static unsigned s_fd_from, s_fd_to, s_fd_len;
+static char *s_fd_buf;
+static void fdiag_frame(void)
+{
+	if (s_fd_on < 0) {
+		s_fd_on = 0;
+		FILE *f = fopen("ux0:data/saturn/fdiag", "r");
+		if (f) {
+			if (fscanf(f, "%u %u", &s_fd_from, &s_fd_to) == 2 && s_fd_to > s_fd_from && (s_fd_buf = (char *)malloc(1 << 20)))
+				s_fd_on = 1;
+			fclose(f);
+		}
+	}
+	if (s_fd_on != 1)
+		return;
+	const unsigned fc = (unsigned)yabsys.frame_count;
+	if (fc >= s_fd_from && fc <= s_fd_to && s_fd_len < (1 << 20) - 256) {
+		int disp = 0, bgon = 0;
+		const int nl = yabsys.VBlankLineCount < 270 ? yabsys.VBlankLineCount : 270;
+		for (int l = 0; l < nl; l++) { disp |= Vdp2Lines[l].TVMD & 0x8000; bgon |= Vdp2Lines[l].BGON; }
+		{ // per line: BGON changes with the line, and the vertical scrolls of NBG0 / NBG1 at line 0, at the change, at the blank
+			int chg = -1;
+			for (int l = 1; l < nl; l++) if (Vdp2Lines[l].BGON != Vdp2Lines[l - 1].BGON) { chg = l; break; }
+			s_fd_len += snprintf(s_fd_buf + s_fd_len, 200, "  chg %d nl %d y0 %d/%d ychg %d/%d yblank %d/%d bgon0 %x\n", chg, nl, Vdp2Lines[0].SCYIN0, Vdp2Lines[0].SCYIN1,
+				chg >= 0 ? Vdp2Lines[chg].SCYIN0 : -1, chg >= 0 ? Vdp2Lines[chg].SCYIN1 : -1, Vdp2Regs->SCYIN0, Vdp2Regs->SCYIN1, Vdp2Lines[0].BGON);
+		}
+		s_fd_len += snprintf(s_fd_buf + s_fd_len, 256, "f%u rdy %d tgt %d back %d drawn %d %d tog %d TVMD %04x lineDISP %d BGON %04x lineBGON %04x BKTA %04x%04x SPCTL %04x PRISA %04x %ux%u\n",
+			fc, rstv_v1ready, rstv_v1ready_target, rstv_vdp1_back_idx, rstv_vdp1_gpu_drawn[0], rstv_vdp1_gpu_drawn[1], Vdp1External.disptoggle,
+			Vdp2Regs->TVMD, disp != 0, Vdp2Regs->BGON, bgon, Vdp2Regs->BKTAU, Vdp2Regs->BKTAL, Vdp2Regs->SPCTL, Vdp2Regs->PRISA, vdp2width, vdp2height);
+	}
+	if (fc > s_fd_to) {
+		FILE *o = fopen("ux0:data/saturn/fdiag.txt", "w");
+		if (o) { fwrite(s_fd_buf, 1, s_fd_len, o); fclose(o); }
+		free(s_fd_buf);
+		s_fd_buf = NULL;
+		s_fd_on = 0;
+	}
+}
+
 static void gvdp2_draw_screens(void)
 {
-	{ // diag (ux0:data/restv/v1log "from to"): which frames composite and whether they take a VDP1 list
+	fdiag_frame();
+	{ // diag (ux0:data/saturn/v1log "from to"): which frames composite and whether they take a VDP1 list
 		extern int rstv_v1log_n;
 		extern unsigned rstv_v1log_from, rstv_v1log_to;
 		if (rstv_v1log_n > 0 && (unsigned)yabsys.frame_count >= rstv_v1log_from && (unsigned)yabsys.frame_count <= rstv_v1log_to)
@@ -2926,14 +2981,36 @@ static void gvdp2_draw_screens(void)
 	}
 	prep_wait(); // if the previous frame's prep is still pending
 	{ // Fast boot (main.c, ADR-241): no compose
-		extern int rstv_fastboot_now;
-		if (rstv_fastboot_now) {
+		extern int rstv_fastboot_now, rstv_fskip_now;
+		if (rstv_fastboot_now || rstv_fskip_now) { // (also a frame the automatic frame skip drops)
 			rstv_vdp1_gpu_on = s_prog_v1 != NULL; // VDP1 lists are recorded (and dropped), not drawn on the CPU
 			return;
 		}
 	}
 	if (s_gpu_finish_from && s_frame >= s_gpu_finish_from)
 		s_gpu_finish = 1;
+	if (rstv_hr_want != s_hr && !rstv_hr_fixed) { // automatic resolution: no frame of the other set is pending here
+		if (s_hr_both < 0)
+			;
+		else if (!s_hr_both) {
+			s_hr_both = s_v1rt_hr[0][0] && s_v1rt_hr[0][1] && s_v1rt_hr[1][0] && s_v1rt_hr[1][1] &&
+				(!s_v1snap_hr[1] || s_v1snap_hr[0]) && s_out_tex_hr[0][0] && s_out_tex_hr[0][1] && s_out_tex_hr[0][2] ? 1 : -1;
+			RSTV_LOG("gvdp2: automatic resolution %s", s_hr_both > 0 ? "on" : "off (textures)");
+		}
+		if (s_hr_both > 0) {
+			const int k = rstv_hr_want == 2;
+			for (int b = 0; b < 2; b++) { // (the set not used for a while: no GPU work reads it)
+				s_v1rt[b] = s_v1rt_hr[k][b];
+				memset(s_v1rt[b]->data, 0, (size_t)s_v1rt[b]->stride * (size_t)s_v1rt[b]->h);
+			}
+			s_v1snap = s_v1snap_hr[k];
+			for (int i = 0; i < NSETS && i < 3; i++)
+				s_out_tex[i] = s_out_tex_hr[k][i];
+			s_hr = rstv_hr_want;
+			RSTV_LOG("gvdp2: resolution x%d from f%u", s_hr, s_frame);
+		}
+		rstv_hr_now = s_hr;
+	}
 	int vdp1w, vdp1h, vdp1ps;
 	u8 *front;
 	rstv_vidsoft_vdp1_info(&vdp1w, &vdp1h, &vdp1ps, &front);
@@ -3113,11 +3190,11 @@ static void gvdp2_draw_screens(void)
 		if (s_shot_frames[i] == s_frame)
 			s_shot_now = 1;
 	{
-		// diag (ADR-083): with ux0:data/restv/shotunrot, capture GPU and CPU 2 frames after a non-rotated non-coefficient RBG0 first appears (up to 3 times)
+		// diag (ADR-083): with ux0:data/saturn/shotunrot, capture GPU and CPU 2 frames after a non-rotated non-coefficient RBG0 first appears (up to 3 times)
 		extern volatile int rstv_rbg_unrot_seen;
 		static int on = -1, taken, last_seen, wait;
 		if (on < 0)
-			on = file_exists_q("ux0:data/restv/shotunrot");
+			on = file_exists_q("ux0:data/saturn/shotunrot");
 		if (on && taken < 3) {
 			if (rstv_rbg_unrot_seen != last_seen && !wait)
 				wait = 2;
@@ -3144,6 +3221,38 @@ static void gvdp2_draw_screens(void)
 	// snapshot for the worker thread (ADR-025). Write stamp base: this snapshot's serial = S, later writes start at S + 1
 	s_snap_regs = *Vdp2Regs;
 	memcpy(s_snap_lines, Vdp2Lines, sizeof(s_snap_lines));
+	// the display switched off in the vertical blank (games do it around their VRAM uploads: VF2's intro) is not off for
+	// this frame: the screen was on while its lines were shown. Off only when no visible line had DISP
+	{ // layers switched on/off while the frame was shown (VF2's intro flips NBG0 / NBG1 near the bottom): the BGON
+	  // most of the visible lines had, not the one left at the vertical blank
+		const int nl = yabsys.VBlankLineCount < 270 ? yabsys.VBlankLineCount : 270;
+		u16 b0 = Vdp2Lines[0].BGON, b1 = b0;
+		int n0 = 0, n1 = 0, l1 = 0;
+		for (int l = 0; l < nl; l++) {
+			const u16 b = Vdp2Lines[l].BGON;
+			if (b == b0) n0++;
+			else { if (!n1) { b1 = b; l1 = l; } if (b == b1) n1++; }
+		}
+		// the whole register set of a line in the middle of the larger part (scroll and addresses go with that layer;
+		// with only BGON from there the picture jumped up and down), the display bits as left at the blank
+		// the layers of the larger part for the whole frame, in the frame registers and on every line (with the first
+		// lines left on the other layer the picture came out two lines up: VF2's intro shook)
+		if (n1 && s_bgon_major) {
+			const u16 bg = n0 >= n1 ? b0 : b1;
+			(void)l1;
+			s_snap_regs.BGON = bg;
+			for (int l = 0; l < nl; l++)
+				s_snap_lines[l].BGON = bg;
+		}
+	}
+	if (!(s_snap_regs.TVMD & 0x8000)) {
+		const int nl = yabsys.VBlankLineCount < 270 ? yabsys.VBlankLineCount : 270;
+		for (int l = 0; l < nl; l++)
+			if (Vdp2Lines[l].TVMD & 0x8000) {
+				s_snap_regs.TVMD |= 0x8000;
+				break;
+			}
+	}
 	// ADR-057: a CRAM write that leaves the same colours does not count as a change (games rewrite it every frame)
 	if (s_snap_cram_serial != rstv_cram_serial && memcmp(s_snap_cram, Vdp2ColorRam, sizeof(s_snap_cram)) != 0) {
 		memcpy(s_snap_cram, Vdp2ColorRam, sizeof(s_snap_cram));
@@ -3715,6 +3824,14 @@ static void prep_b(FrameSet *s, u8 *front, u64 tp)
 	s->layerLs[0] = (r->LNCLEN >> 3) & 1; s->layerLs[1] = (r->LNCLEN >> 2) & 1;
 	s->layerLs[2] = (r->LNCLEN >> 1) & 1; s->layerLs[3] = r->LNCLEN & 1;
 	s->misc[0] = on[4];
+	{ // the sprite window alone on RBG0 (vidsoft): its mode times 3 added to layerSw[0] (the shaders take it apart)
+		const int rsw = rstv_rot_capture.captured && on[4] > 0.5f ? rstv_rot_capture.swin : 0;
+		const int swbit = (r->SPCTL & 0x10) && (r->SPCTL & 0xF) >= 2 && (r->SPCTL & 0xF) <= 7 && !(r->SPCTL & 0x20);
+		if (rsw && swbit && s->sprB[3] > 0.5f)
+			s->layerSw[0] += (float)(3 * rsw);
+		else if (rsw == 2 && !swbit)
+			s->misc[0] = 0; // the mask is clear everywhere: RBG0 shows nowhere
+	}
 	if (s_gpu_floor & 2) {
 		s->layerOn[0] = s->layerOn[1] = s->layerOn[2] = s->layerOn[3] = 0;
 		s->misc[0] = 0;
@@ -3864,7 +3981,7 @@ static GxProg *rbg_variant(const FrameSet *s, GxParam **loc)
 	return rbg_variant_key(key, loc);
 }
 // ADR-067: map-order cell layout is used only after its variant is registered (checked at prep, requests a build if missing)
-static int s_rbg_flat_on = 1;  // disable: ux0:data/restv/norbgflat
+static int s_rbg_flat_on = 1;  // disable: ux0:data/saturn/norbgflat
 static int s_rbg_reg_key = -1; // pending registration (registered at submit)
 static int rbg_flat_ok(const RstvRotCapture *rc)
 {
@@ -4014,7 +4131,7 @@ static void gpu_submit(FrameSet *s, int oi, int on_worker)
 			const V1Batch *bt = &s->v1f.batch[b];
 			if (!s_v1prog[bt->variant])
 				continue;
-			if (V1GPU_READS_FB(bt->variant)) {
+			if (bt->snap) {
 				// ADR-115: shadow/half-transparency read a copy of the framebuffer drawn so far (end the scene, copy, then continue drawing)
 				gx_end();
 				v1_snap_copy(s_v1rt[s->v1_target]);
@@ -4421,15 +4538,15 @@ static void gpu_submit(FrameSet *s, int oi, int on_worker)
 	if (s_shot_now && !on_worker) {
 		char path[96];
 		gx_finish();
-		snprintf(path, sizeof(path), "ux0:data/restv/shot_%u_gpu.ppm", s_frame - 1);
+		snprintf(path, sizeof(path), "ux0:data/saturn/shot_%u_gpu.ppm", s_frame - 1);
 		save_ppm(path, s_out_tex[oi]->data, s->w, s->h, LAYER_W);
 		TitanRender(dispbuffer);
-		snprintf(path, sizeof(path), "ux0:data/restv/shot_%u_cpu.ppm", s_frame - 1);
+		snprintf(path, sizeof(path), "ux0:data/saturn/shot_%u_cpu.ppm", s_frame - 1);
 		save_ppm(path, (const uint8_t *)dispbuffer, s->w, s->h, s->w);
 		RSTV_LOG("gvdp2: shot %u", s_frame - 1);
 		for (int b = 0; b < 2; b++) // the two VDP1 GPU framebuffers (raw RGBA8: 8-bit dots in R)
 			if (s_v1rt[b]) {
-				snprintf(path, sizeof(path), "ux0:data/restv/shot_%u_v1rt%d.ppm", s_frame - 1, b);
+				snprintf(path, sizeof(path), "ux0:data/saturn/shot_%u_v1rt%d.ppm", s_frame - 1, b);
 				save_ppm(path, s_v1rt[b]->data, 512, 256, 512);
 			}
 		RSTV_LOG("gvdp2: shot %u spr_front %d spr_gpu %d", s_frame - 1, s->spr_front, s->spr_gpu);
@@ -4446,8 +4563,8 @@ static void gpu_submit(FrameSet *s, int oi, int on_worker)
 static void gvdp2_draw_end(void)
 {
 	{ // Fast boot (main.c, ADR-241): no composite, only the VDP1 framebuffer swap
-		extern int rstv_fastboot_now;
-		if (rstv_fastboot_now) {
+		extern int rstv_fastboot_now, rstv_fskip_now;
+		if (rstv_fastboot_now || rstv_fskip_now) {
 			s_cur = -1;
 			VIDSoftVdp1SwapFrameBuffer();
 			return;
@@ -4498,7 +4615,7 @@ static void draw_end_work(int cur)
 		gx_lock();
 		gx_finish();
 		gx_unlock();
-		snprintf(path, sizeof(path), "ux0:data/restv/shot_%u_gpu.ppm", s_frame - 1);
+		snprintf(path, sizeof(path), "ux0:data/saturn/shot_%u_gpu.ppm", s_frame - 1);
 		save_ppm(path, s_out_tex[cur]->data, s->w, s->h, LAYER_W);
 	}
 	const u64 te2 = RSTV_PROF_T();
@@ -4511,7 +4628,7 @@ static void draw_end_work(int cur)
 	}
 	VIDSoftVdp1SwapFrameBuffer();
 	const u64 te3 = RSTV_PROF_T();
-	rstv_video_frame_gpu(s_out_tex[cur], s->w, s->h);
+	rstv_video_frame_gpu(s_out_tex[cur], s->w * s_hr, s->h * s_hr);
 	const u64 te4 = RSTV_PROF_T();
 	if (te4 - te0 > 10000) // diag: per-stage times of draw_end over 10ms
 		RSTV_LOG("gvdp2: slow draw_end f%u gpu wait %u (since last %u) prep_wait %u submit %u (main %d) swapfb %u frame_gpu %u us", s_frame - 1,
@@ -4520,10 +4637,10 @@ static void draw_end_work(int cur)
 	gw_prev = gx_gpu_wait_us();
 }
 
-// shader lab (ux0:data/restv/lab/*.cg): compile fragment sources and record only the GXP instruction count
+// shader lab (ux0:data/saturn/lab/*.cg): compile fragment sources and record only the GXP instruction count
 static void shader_lab_ext(const char *ext, int uniq)
 {
-	SceUID d = sceIoDopen("ux0:data/restv/lab");
+	SceUID d = sceIoDopen("ux0:data/saturn/lab");
 	if (d < 0)
 		return;
 	SceIoDirent e;
@@ -4533,7 +4650,7 @@ static void shader_lab_ext(const char *ext, int uniq)
 		if (n <= el || strcmp(e.d_name + n - el, ext))
 			continue;
 		char path[160];
-		snprintf(path, sizeof(path), "ux0:data/restv/lab/%s", e.d_name);
+		snprintf(path, sizeof(path), "ux0:data/saturn/lab/%s", e.d_name);
 		FILE *f = fopen(path, "rb");
 		if (!f)
 			continue;
@@ -4721,7 +4838,7 @@ static void preload_variants(void)
 	RSTV_LOG("gvdp2: preloaded %d compose (%d not in list) + %d rbg variants (%.0f ms, %s %s spec %d %d)", nc, nskip, nr,
 		(RSTV_PROF_T() - t0) / 1000.0, pre_c, pre_r, s_cmp_spec, s_rbg_spec);
 	{
-		FILE *f = fopen("ux0:data/restv/preload.txt", "w");
+		FILE *f = fopen("ux0:data/saturn/preload.txt", "w");
 		if (f) {
 			fprintf(f, "preloaded %d compose + %d rbg + %d nbg (%s %s spec %d %d)\n", nc, nr, nn, pre_c, pre_r, s_cmp_spec, s_rbg_spec);
 			fclose(f);
@@ -4751,7 +4868,7 @@ int gvdp2_init(void)
 			s_loc_fast[i] = gx_param(s_prog_fast, s_uname[i]);
 	RSTV_LOG("gvdp2: fast compose shader %s", s_prog_fast ? "ok" : "failed");
 	{
-		FILE *of = fopen("ux0:data/restv/cmpoverride.cg", "rb");
+		FILE *of = fopen("ux0:data/saturn/cmpoverride.cg", "rb");
 		if (of) {
 			fseek(of, 0, SEEK_END);
 			const long sz = ftell(of);
@@ -4771,12 +4888,12 @@ int gvdp2_init(void)
 	}
 	s_pix_attr[0] = pix_attr[0];
 	s_pix_attr[1] = pix_attr[1];
-	s_cmp_spec = s_prog_fast && !file_exists_q("ux0:data/restv/nocmpspec");
-	s_lab_on = file_exists_q("ux0:data/restv/lab");
-	s_end_defer = !file_exists_q("ux0:data/restv/noenddefer"); // ADR-186 (the flag file turns it off for A/B tests)
+	s_cmp_spec = s_prog_fast && !file_exists_q("ux0:data/saturn/nocmpspec");
+	s_lab_on = file_exists_q("ux0:data/saturn/lab");
+	s_end_defer = !file_exists_q("ux0:data/saturn/noenddefer"); // ADR-186 (the flag file turns it off for A/B tests)
 	s_cmp_exp = 0;
 	{
-		FILE *ef = fopen("ux0:data/restv/cmpexp", "r");
+		FILE *ef = fopen("ux0:data/saturn/cmpexp", "r");
 		if (ef) {
 			if (fscanf(ef, "%d", &s_cmp_exp) != 1)
 				s_cmp_exp = 1;
@@ -4798,7 +4915,7 @@ int gvdp2_init(void)
 		// held locks the prep thread's GPU submit needed (submit stalls of 35-330 ms when a new variant was queued)
 		int cpu = rstv_cpu3_mask(SCE_KERNEL_CPU_MASK_USER_2); // (ADR-218: CPU2 when CPU3 is closed; the submit no longer waits on it)
 #ifdef RSTV_DEBUG_TOOLS
-		{ FILE *ff = fopen("ux0:data/restv/shccpu1", "rb"); if (ff) { fclose(ff); cpu = SCE_KERNEL_CPU_MASK_USER_1; } } // A/B test
+		{ FILE *ff = fopen("ux0:data/saturn/shccpu1", "rb"); if (ff) { fclose(ff); cpu = SCE_KERNEL_CPU_MASK_USER_1; } } // A/B test
 #endif
 		SceUID t = s_cmp_sema >= 0 ? sceKernelCreateThread("rstv_shc", cmp_worker, 191, 0x400000, 0, cpu, NULL) : -1;
 		if (t >= 0)
@@ -4818,16 +4935,16 @@ int gvdp2_init(void)
 			if (gvdp2_progress)
 				gvdp2_progress(200);
 		}
-		s_nbg_spec = s_prog_nbg && !file_exists_q("ux0:data/restv/nonbgspec");
-		s_bmp_tex_on = !file_exists_q("ux0:data/restv/nobmptex"); // ADR-123
+		s_nbg_spec = s_prog_nbg && !file_exists_q("ux0:data/saturn/nonbgspec");
+		s_bmp_tex_on = !file_exists_q("ux0:data/saturn/nobmptex"); // ADR-123
 	}
 	if (s_prog_nbg)
 		for (int i = 0; i < N_COUNT; i++)
 			s_nloc[i] = gx_param(s_prog_nbg, s_nname[i]);
 	RSTV_LOG("gvdp2: nbg shader %s", s_prog_nbg ? "ok" : "failed");
 
-	// cell quad shader (ADR-014). Not used if ux0:data/restv/noquad exists
-	if (!file_exists_q("ux0:data/restv/noquad")) {
+	// cell quad shader (ADR-014). Not used if ux0:data/saturn/noquad exists
+	if (!file_exists_q("ux0:data/saturn/noquad")) {
 		// vertex: int16 (x, y, u, v, palette base, priority, scf, 0), read as float with integer values
 		const GxAttr q_attr[3] = { { "position", SCE_GXM_ATTRIBUTE_FORMAT_S16, 2, 0 }, { "uv", SCE_GXM_ATTRIBUTE_FORMAT_S16, 2, 4 },
 			{ "attr", SCE_GXM_ATTRIBUTE_FORMAT_S16, 4, 8 } };
@@ -4860,16 +4977,16 @@ int gvdp2_init(void)
 		}
 		RSTV_LOG("gvdp2: quad shader %s, rgb %s", s_prog_q ? "ok" : "failed", s_prog_qrgb ? "ok" : "failed");
 	}
-	// RBG0 rotation shader (ADR-016, shares the cell quad path's atlas). Not used if ux0:data/restv/norbg exists
-	if (s_prog_q && !file_exists_q("ux0:data/restv/norbg")) {
+	// RBG0 rotation shader (ADR-016, shares the cell quad path's atlas). Not used if ux0:data/saturn/norbg exists
+	if (s_prog_q && !file_exists_q("ux0:data/saturn/norbg")) {
 		const GxAttr r_attr[2] = { { "position", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 0 }, { "map", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 8 } };
 		s_prog_rbg = gx_prog(s_vs_rbg, s_fs_rbg, r_attr, 2, 16, GX_BLEND_NONE);
 		if (gvdp2_progress)
 			gvdp2_progress(230);
 		s_rbg_attr[0] = r_attr[0];
 		s_rbg_attr[1] = r_attr[1];
-		s_rbg_spec = !file_exists_q("ux0:data/restv/norbgspec");
-		s_rbg_flat_on = !file_exists_q("ux0:data/restv/norbgflat");
+		s_rbg_spec = !file_exists_q("ux0:data/saturn/norbgspec");
+		s_rbg_flat_on = !file_exists_q("ux0:data/saturn/norbgflat");
 		s_rbg_pages = gx_tex(512, 512, GX_RGBA8, 0, 0);
 		s_rbg_halftex = gx_tex(LAYER_W / 2, LAYER_H, GX_RGBA8, 0, 20); // ADR-077 (own render target slot)
 		s_rbg_pages_b = gx_tex(512, 512, GX_RGBA8, 0, 0);
@@ -4879,7 +4996,7 @@ int gvdp2_init(void)
 			for (int i = 0; i < R_COUNT; i++)
 				s_rloc[i] = gx_param(s_prog_rbg, s_rname[i]);
 		RSTV_LOG("gvdp2: rbg shader %s", s_prog_rbg ? "ok" : "failed");
-		FILE *df = fopen("ux0:data/restv/rbgdbg", "r");
+		FILE *df = fopen("ux0:data/saturn/rbgdbg", "r");
 		if (df) {
 			if (fscanf(df, "%d", &s_rbg_dbg) != 1)
 				s_rbg_dbg = 1;
@@ -4887,31 +5004,34 @@ int gvdp2_init(void)
 		}
 	}
 
-	s_capture_main = file_exists_q("ux0:data/restv/capmain"); // ADR-079: layer pass on the main thread (old behaviour)
-	s_plane_fullw = !file_exists_q("ux0:data/restv/noplanefull");
-	s_plane_all = file_exists_q("ux0:data/restv/planeall");
-	s_plane_mag = !file_exists_q("ux0:data/restv/noplanemag");
-	s_plane_many = !file_exists_q("ux0:data/restv/noplanemany");
-	// layer prep worker thread (ADR-025, CPU2). On main if ux0:data/restv/noprepthr exists
+	s_capture_main = file_exists_q("ux0:data/saturn/capmain"); // ADR-079: layer pass on the main thread (old behaviour)
+	s_plane_fullw = !file_exists_q("ux0:data/saturn/noplanefull");
+	s_plane_all = file_exists_q("ux0:data/saturn/planeall");
+	s_plane_mag = !file_exists_q("ux0:data/saturn/noplanemag");
+	s_plane_many = !file_exists_q("ux0:data/saturn/noplanemany");
+	// layer prep worker thread (ADR-025, CPU2). On main if ux0:data/saturn/noprepthr exists
 	s_snap_vram = (u8 *)malloc(0x80000);
 	s_v1snap_ram = (u8 *)malloc(0x80000);
-	if (s_snap_vram && !file_exists_q("ux0:data/restv/noprepthr")) {
+	if (s_snap_vram && !file_exists_q("ux0:data/saturn/noprepthr")) {
 		s_prep_go = sceKernelCreateSema("rstv_prep_go", 0, 0, 1, NULL);
 		s_prep_done = sceKernelCreateSema("rstv_prep_done", 0, 0, 1, NULL);
 		SceUID t = (s_prep_go >= 0 && s_prep_done >= 0) ?
 			sceKernelCreateThread("rstv_prep", prep_worker, 65, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL) : -1;
 		if (t >= 0 && sceKernelStartThread(t, 0, NULL) >= 0)
 			s_prep_thread_ok = 1;
-			s_submit_thr = !file_exists_q("ux0:data/restv/nosubmitthr");
+			s_submit_thr = !file_exists_q("ux0:data/saturn/nosubmitthr");
 	}
-	s_shot_async = file_exists_q("ux0:data/restv/shotasync");
+	s_shot_async = file_exists_q("ux0:data/saturn/shotasync");
 	RSTV_LOG("gvdp2: prep worker %s", s_prep_thread_ok ? "on" : "off");
 
-	// VDP1 GPU renderer (ADR-023). Not used if ux0:data/restv/nov1gpu exists
-	if (s_prog_q && !file_exists_q("ux0:data/restv/nov1gpu")) {
+	s_hr = file_exists_q("ux0:data/saturn/lowres") ? 1 : 2;
+	rstv_hr_fixed = s_hr == 1 || file_exists_q("ux0:data/saturn/hires");
+	rstv_hr_want = rstv_hr_now = s_hr;
+	// VDP1 GPU renderer (ADR-023). Not used if ux0:data/saturn/nov1gpu exists
+	if (s_prog_q && !file_exists_q("ux0:data/saturn/nov1gpu")) {
 		const GxAttr v_attr[4] = { { "pos", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 0 }, { "uv", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 8 },
 			{ "clip", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 16 }, { "grd", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 32 } };
-		const int want_cc = !file_exists_q("ux0:data/restv/nov1cc"); // ADR-115
+		const int want_cc = !file_exists_q("ux0:data/saturn/nov1cc"); // ADR-115
 		v1_cc_programs_ok = want_cc;
 		for (int vnt = 0; vnt < V1GPU_VARIANTS; vnt++) {
 			if ((V1GPU_CC(vnt) || V1GPU_MSB(vnt)) && ((vnt & 2) || !want_cc))
@@ -4927,21 +5047,29 @@ int gvdp2_init(void)
 				v1_cc_programs_ok = 0;
 		}
 		if (v1_cc_programs_ok)
-			s_v1snap = gx_tex(512, 256, GX_RGBA8, 0, 28); // own render target slot (gx.c)
+			s_v1snap = gx_tex(512 * s_hr, 256 * s_hr, GX_RGBA8, 0, 28); // own render target slot (gx.c)
 		s_prog_v1 = s_v1prog[0];
-		s_v1rt[0] = gx_tex(512, 256, GX_RGBA8, 0, 7);
-		s_v1rt[1] = gx_tex(512, 256, GX_RGBA8, 0, 8);
+		s_v1rt[0] = gx_tex(512 * s_hr, 256 * s_hr, GX_RGBA8, 0, 7);
+		s_v1rt[1] = gx_tex(512 * s_hr, 256 * s_hr, GX_RGBA8, 0, 8);
+		if (!rstv_hr_fixed) { // the native set (own render target slots 32-34, the composite output 35)
+			s_v1rt_hr[1][0] = s_v1rt[0];
+			s_v1rt_hr[1][1] = s_v1rt[1];
+			s_v1snap_hr[1] = s_v1snap;
+			s_v1rt_hr[0][0] = gx_tex(512, 256, GX_RGBA8, 0, 32);
+			s_v1rt_hr[0][1] = gx_tex(512, 256, GX_RGBA8, 0, 33);
+			s_v1snap_hr[0] = v1_cc_programs_ok ? gx_tex(512, 256, GX_RGBA8, 0, 34) : NULL;
+		}
 		s_v1atlas = gx_tex(V1GPU_ATLAS, V1GPU_ATLAS, GX_RGBA8, 0, 0);
 		if (!s_prog_v1 || !s_v1prog[4] || !s_v1rt[0] || !s_v1rt[1] || !s_v1atlas)
 			s_prog_v1 = NULL;
 		RSTV_LOG("gvdp2: vdp1 gpu renderer %s", s_prog_v1 ? "ok" : "off");
 	}
 
-	v1gpu_grid_adapt = !file_exists_q("ux0:data/restv/v1grid4"); // ADR-090
-	s_reuse_on = !file_exists_q("ux0:data/restv/noreuse");
+	v1gpu_grid_adapt = !file_exists_q("ux0:data/saturn/v1grid4"); // ADR-090
+	s_reuse_on = !file_exists_q("ux0:data/saturn/noreuse");
 	if (gvdp2_progress)
 		gvdp2_progress(280);
-	if (s_prog_q && !file_exists_q("ux0:data/restv/noplane")) {
+	if (s_prog_q && !file_exists_q("ux0:data/saturn/noplane")) {
 		const GxAttr pc_attr[2] = { { "position", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 0 }, { "uv", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 8 } };
 		s_prog_pcopy = gx_prog(s_vs_pc, s_fs_pc, pc_attr, 2, 16, GX_BLEND_NONE);
 		if (s_prog_pcopy) {
@@ -4968,7 +5096,7 @@ int gvdp2_init(void)
 				s_pci_tex = gx_param(s_prog_pci, "tPlane");
 				s_pci_pal = gx_param(s_prog_pci, "tPal");
 			}
-			s_plane_noidx = file_exists_q("ux0:data/restv/noplaneidx");
+			s_plane_noidx = file_exists_q("ux0:data/saturn/noplaneidx");
 			RSTV_LOG("gvdp2: plane index mode %s", s_prog_qi && s_prog_pci && !s_plane_noidx ? "on" : "off");
 		}
 	}
@@ -5011,7 +5139,11 @@ int gvdp2_init(void)
 
 		if (!s->rbg_table)
 			s_prog_rbg = NULL;
-		s_out_tex[i] = gx_tex(LAYER_W, LAYER_H, GX_RGBA8, 1, 1 + NUM_BG);
+		s_out_tex[i] = gx_tex(LAYER_W * s_hr, LAYER_H * s_hr, GX_RGBA8, 1, 1 + NUM_BG);
+		if (!rstv_hr_fixed && i < 3) {
+			s_out_tex_hr[1][i] = s_out_tex[i];
+			s_out_tex_hr[0][i] = gx_tex(LAYER_W, LAYER_H, GX_RGBA8, 1, 35);
+		}
 		if (!s->spr || !s->pal || !s->line || !s->vram || !s->rows || !s_out_tex[i])
 			return -1;
 		s->spr_px = s->spr->data;
@@ -5027,7 +5159,7 @@ int gvdp2_init(void)
 	VIDSoft.Vdp2DrawEnd = gvdp2_draw_end;
 	load_shot_list();
 	{
-		FILE *gf = fopen("ux0:data/restv/gpufinish", "r");
+		FILE *gf = fopen("ux0:data/saturn/gpufinish", "r");
 		s_gpu_finish = 0;
 		s_gpu_finish_from = 0;
 		if (gf) {
@@ -5039,15 +5171,15 @@ int gvdp2_init(void)
 				s_gpu_finish = 1;
 			fclose(gf);
 		}
-		gf = fopen("ux0:data/restv/gpufloor", "r"); // content: 1 = NBG only, 2 = composite only, 3 = both, 4 = sprites only off in composite
+		gf = fopen("ux0:data/saturn/gpufloor", "r"); // content: 1 = NBG only, 2 = composite only, 3 = both, 4 = sprites only off in composite
 		s_gpu_floor = 0;
 		if (gf && fscanf(gf, "%d", &s_gpu_floor) != 1)
 			s_gpu_floor = 3;
 		if (gf)
 			fclose(gf);
 	}
-	// test (ux0:data/restv/gxtest): draw magenta into layer and composite output textures to see if it stays in memory
-	if (file_exists_q("ux0:data/restv/gxtest")) {
+	// test (ux0:data/saturn/gxtest): draw magenta into layer and composite output textures to see if it stays in memory
+	if (file_exists_q("ux0:data/saturn/gxtest")) {
 		static const char *fs_m = "float4 main() : COLOR\n{\n  return float4(1.0, 0.0, 1.0, 1.0);\n}\n";
 		const GxAttr c_attr[1] = { { "position", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 0 } };
 		GxProg *pm = gx_prog(s_vs_clear, fs_m, c_attr, 1, 8, GX_BLEND_NONE);

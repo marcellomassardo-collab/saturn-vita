@@ -24,7 +24,7 @@
 #define RT_W 512
 #define RT_H 256
 #define TEMP_SEG (6 * 1024 * 1024) // per-frame temp memory (vertices, indices)
-#define SHADER_DIR "ux0:data/restv/shaders"
+#define SHADER_DIR "ux0:data/saturn/shaders"
 
 #define ALIGN(x, a) (((x) + ((a) - 1)) & ~((a) - 1))
 
@@ -285,14 +285,14 @@ void gx_shutdown(void)
 
 // ---- textures ----
 
-// put all textures and render targets in CDRAM (GPU bandwidth). If ux0:data/restv/nocdram exists, only those marked GX_CDRAM
+// put all textures and render targets in CDRAM (GPU bandwidth). If ux0:data/saturn/nocdram exists, only those marked GX_CDRAM
 static int s_cdram_all = -1;
 
 GxTex *gx_tex(int w, int h, int fmt, int linear, int rt)
 {
 	GxTex *t = (GxTex *)calloc(1, sizeof(GxTex));
 	if (s_cdram_all < 0) {
-		SceUID fd = sceIoOpen("ux0:data/restv/nocdram", SCE_O_RDONLY, 0);
+		SceUID fd = sceIoOpen("ux0:data/saturn/nocdram", SCE_O_RDONLY, 0);
 		s_cdram_all = fd < 0;
 		if (fd >= 0)
 			sceIoClose(fd);
@@ -332,8 +332,8 @@ GxTex *gx_tex(int w, int h, int fmt, int linear, int rt)
 		// vitaGL also uses a dedicated single-scene render target for FBOs wider than 256. When shared, only the frame's last scene survived
 		// rt = slot number (1..31): textures in the same slot share a render target (1 scene per slot per frame).
 		// slots in use: 1~5 batch layers, 6 composite output, 7/8 VDP1, 9~13 layer cache (ADR-057)
-		static SceGxmRenderTarget *slots[32];
-		const int slot = rt & 31;
+		static SceGxmRenderTarget *slots[64];
+		const int slot = rt & 63; // (32-35: the native set of the automatic resolution, gvdp2.c)
 		if (!slots[slot]) {
 			const uint64_t t0 = sceKernelGetProcessTimeWide();
 			const int rr = make_rt(t->w, h, 1, &slots[slot]);
@@ -377,7 +377,7 @@ static void shark_log(const char *msg, shark_log_level level, int line)
 	RSTV_LOG("gx: shader %d line %d: %s", (int)level, line, msg);
 }
 
-// Cg source -> GXP. Cached in ux0:data/restv/shaders/<hash>.gxp
+// Cg source -> GXP. Cached in ux0:data/saturn/shaders/<hash>.gxp
 static const SceGxmProgram *compile(const char *src, int fragment);
 static const SceGxmProgram *compile_uncached(const char *src, int fragment, uint32_t h);
 const void *gx_compile(const char *src, int fragment) { return compile(src, fragment); }
@@ -470,9 +470,9 @@ static const SceGxmProgram *compile_uncached(const char *src, int fragment, uint
 	snprintf(path, sizeof(path), SHADER_DIR "/%08x.gxp", (unsigned)h);
 	FILE *f = NULL;
 #ifdef RSTV_DEBUG_TOOLS
-	static int s_fresh = -1; // test: ux0:data/restv/shcfresh compiles fragment shaders again instead of reading the cache
+	static int s_fresh = -1; // test: ux0:data/saturn/shcfresh compiles fragment shaders again instead of reading the cache
 	if (s_fresh < 0) {
-		FILE *ff = fopen("ux0:data/restv/shcfresh", "rb");
+		FILE *ff = fopen("ux0:data/saturn/shcfresh", "rb");
 		s_fresh = ff != NULL;
 		if (ff)
 			fclose(ff);
@@ -824,7 +824,7 @@ void *gx_temp(int bytes)
 }
 
 #ifdef RSTV_DEBUG_TOOLS
-int gx_nodraw; // test: no draws in texture scenes (their fixed cost alone; ux0:data/restv/gxnodraw)
+int gx_nodraw; // test: no draws in texture scenes (their fixed cost alone; ux0:data/saturn/gxnodraw)
 #endif
 void gx_draw(SceGxmPrimitiveType prim, const void *vertices, const uint16_t *indices, int count)
 {

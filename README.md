@@ -10,6 +10,13 @@
   <a href="https://www.patreon.com/Reyanon">Support on Patreon</a> or <a href="https://ko-fi.com/reyanon">Ko-Fi</a>
 </p>
 
+> **This branch (`saturn`)** turns ReST-V into a **Sega Saturn** emulator for
+> the Vita (app "Saturn", title ID SATV00001): CD games from
+> `ux0:data/saturn/dischi` (one folder per game with its .cue), BIOS chosen
+> from the disc region, automatic resolution (x2 / x1) to keep the frame
+> rate, poll-loop skipping in the SH-2 dynarec, sprite-window RBG0 on the GPU,
+> stretched audio when the frame rate drops. Build: `vita/build_saturn.sh`.
+
 ---
 
 ## Table of Contents

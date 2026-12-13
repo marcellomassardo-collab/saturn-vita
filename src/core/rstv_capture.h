@@ -84,6 +84,7 @@ typedef struct {
    u32 planetbl[16];
    /* ADR-046: parameter B uses another map (same size): its plane table; runs with sp 1 / B lines use it */
    int two_maps;
+   int swin;         /* sprite window alone: 1 = hidden where the window bit is set, 2 = where it is clear (as RstvLayerCapture) */
    int screenover_b; /* parameter B screen-over mode (ADR-071: drawn as a separate B list when it differs) */
    u32 planetbl_b[16];
    int nrows;

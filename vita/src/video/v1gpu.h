@@ -23,7 +23,7 @@
 #define V1GPU_READS_FB(variant) (V1GPU_CC(variant) == 1 || V1GPU_CC(variant) == 3 || V1GPU_MSB(variant))
 
 typedef struct {
-	int variant, first, count;
+	int variant, first, count, snap; // snap: copy the framebuffer before this batch
 } V1Batch;
 
 typedef struct {

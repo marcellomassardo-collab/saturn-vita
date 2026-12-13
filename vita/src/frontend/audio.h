@@ -21,6 +21,7 @@ typedef struct {
 	uint32_t overflows;  // times dropped because the ring buffer was full
 	int fill;            // current ring buffer fill (sample pairs)
 	int drc_ppm;         // current rate adjustment (ppm, + reduces output)
+	int stretch_q8;      // time stretch of the output (x256, 256 = none)
 	uint32_t in_total;   // total SCSP sample pairs in (44.1kHz)
 	uint32_t out_total;  // total sample pairs taken by the output thread (48kHz)
 } rstv_audio_stats;

@@ -694,7 +694,7 @@ u32 YabauseGetFrameCount() {
 //#define YAB_STATICS
 void SyncCPUtoSCSP();
 extern int rstv_scsp_lag;
-/* ReST-V: per-frame section times for the spike line (ux0:data/restv/probe; clock reads cost, so off by default) */
+/* ReST-V: per-frame section times for the spike line (ux0:data/saturn/probe; clock reads cost, so off by default) */
 int rstv_probe_on;
 unsigned long long rstv_snd_wall_us; /* ReST-V: sound thread wall time of its frames (scsp.c) */
 volatile u64 rstv_snd_post_t; unsigned long long rstv_snd_lat_us, rstv_snd_gap_us; unsigned rstv_snd_posts; /* frame start posted -> sound thread awake */

@@ -1,4 +1,4 @@
-// Sampling profiler (for measurement, only when ux0:data/restv/sampler exists).
+// Sampling profiler (for measurement, only when ux0:data/saturn/sampler exists).
 // The main thread only writes what it is doing (rstv_act) and the running SH-2 block address (rstv_act_pc) to globals;
 // a sampler thread on CPU2 reads them about every 250us and builds a histogram. No clock calls, so almost no cost on the main thread.
 #include "sampler.h"

@@ -1,5 +1,5 @@
 // The game list's preview (ADR-239, from ReBOX vita/src/frontend/avsnap.c, same author, GPL-2.0-or-later):
-// ux0:data/restv/snap/<set>.mp4 (AvPlayer, looped, with its sound), .png or .jpg, or the parent's. A thread of its own
+// ux0:data/saturn/snap/<set>.mp4 (AvPlayer, looped, with its sound), .png or .jpg, or the parent's. A thread of its own
 // opens, closes and plays the sound, so the list never waits; the frames are copied to two buffers of ours, so the GPU
 // never reads one the player is writing.
 #include "frontend/avsnap.h"
@@ -134,10 +134,10 @@ static GxTex *load_image(const char *name)
 {
 	char path[160];
 	int w = 0, h = 0;
-	snprintf(path, sizeof(path), "ux0:data/restv/snap/%s.png", name);
+	snprintf(path, sizeof(path), "ux0:data/saturn/snap/%s.png", name);
 	uint8_t *b = rstv_video_load_image(path, &w, &h);
 	if (!b) {
-		snprintf(path, sizeof(path), "ux0:data/restv/snap/%s.jpg", name);
+		snprintf(path, sizeof(path), "ux0:data/saturn/snap/%s.jpg", name);
 		b = rstv_video_load_image(path, &w, &h);
 	}
 	if (!b)
@@ -160,7 +160,7 @@ static void open_game(const char *game, const char *parent)
 		SceIoStat st;
 		if (!names[k][0])
 			continue;
-		snprintf(path, sizeof(path), "ux0:data/restv/snap/%s.mp4", names[k]);
+		snprintf(path, sizeof(path), "ux0:data/saturn/snap/%s.mp4", names[k]);
 		if (sceIoGetstat(path, &st) >= 0 && open_video(path)) {
 			s_kind = RSTV_SNAP_VIDEO;
 			return;
