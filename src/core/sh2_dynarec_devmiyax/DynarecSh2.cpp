@@ -1400,7 +1400,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
   if (rstv_hle_stub_on && !rstv_emit_nostub && !debug_mode_ && (addr & 0x0FF00000) == 0x06000000) {
     int hk = -1;
     for (int k = 0; k < rstv_hle_n; k++)
-      if (rstv_hle[k].pc == addr) {
+      if ((rstv_hle[k].pc & 0x0FFFFFFF) == (addr & 0x0FFFFFFF)) { // (the cache-through alias 0x26... too)
         hk = k;
         break;
       }
@@ -2728,6 +2728,9 @@ static const RstvCodeSig rstv_mm2_sig = { 33, 0x2329a317u, -1, -1 };
 // ADR-047: SGL vertex transform loop (sasissu / sanjeon 0606ECB6 .. 0606ED4C)
 static const RstvCodeSig rstv_sgl_vtx2_sig = { 398, 0x452d1e96u, -1, -1 };
 static const RstvCodeSig rstv_sgl_vtx_sig = { 364, 0x32c0b60eu, -1, -1 };
+// Saturn Virtua Fighter 2 vertex loop (060288B2, master and slave): vfkids' loop (ADR-144), only its literal pool
+// (table address) differs
+static const RstvCodeSig rstv_vf2_vtx_sig = { 59, 0xbd50cb22u, -1, -1 };
 // work RAM byte pointer for [a, a + n), or NULL
 static u8 *rstv_hle_mem(u32 a, u32 n, u32 *off)
 {
@@ -3314,7 +3317,7 @@ static int rstv_hle_detect(u32 pc, int lzb_only = 0)
     return 0;
   if (kind != RSTV_HLE_LZ && kind != RSTV_HLE_BSSCLR && kind != RSTV_HLE_BSSCLR2 && kind != RSTV_HLE_DELAY && kind != RSTV_HLE_DELAYR && kind != RSTV_HLE_DELAYR2 &&
       kind != RSTV_HLE_MEMMOVE2 && kind != RSTV_HLE_DELAYDT && kind != RSTV_HLE_CPY16 && kind != RSTV_HLE_PURGE && kind != RSTV_HLE_LZB &&
-      kind != RSTV_HLE_CPY8 && kind != RSTV_HLE_FILL32C && kind != RSTV_HLE_DIVLS && !rstv_hle_match(pc, &rstv_hle_sig[kind]))
+      kind != RSTV_HLE_CPY8 && kind != RSTV_HLE_FILL32C && kind != RSTV_HLE_DIVLS && kind != RSTV_HLE_VKVTX && !rstv_hle_match(pc, &rstv_hle_sig[kind]))
     return 0;
   for (int k = 0; k < rstv_hle_n; k++) // (found before: detected again after a recompile)
     if (rstv_hle[k].pc == pc && rstv_hle[k].kind == kind)
@@ -3353,6 +3356,19 @@ extern "C" void rstv_dyn_game_reset(void)
   rstv_hle_codegen = (rstv_hle_codegen + 1) & 0x7FFFFFFFu;
   if (!rstv_hle_codegen)
     rstv_hle_codegen = 1;
+  // Saturn: VF2's vertex loop head (060288B2) is a hook from the start. It is reached only by the loop's own branch inside
+  // compiled code, so the detector never sees it; the hook ends the block there and the dispatch compares the code
+  // (rstv_vf2_vtx_sig) before every native run, so other games just get one more block boundary
+  if (!yabsys.isSTV) {
+    int k = 0;
+    while (k < rstv_hle_n && rstv_hle[k].pc != 0x060288B2)
+      k++;
+    if (k == rstv_hle_n && k < RSTV_MAX_HLE) {
+      rstv_hle[k].pc = 0x060288B2;
+      rstv_hle[k].kind = RSTV_HLE_VKVTX;
+      rstv_hle_n++;
+    }
+  }
 }
 
 // work RAM long read / write without checks (the caller checked the ranges)
@@ -5666,8 +5682,8 @@ int DynarecSh2::RstvHle(int kind)
     return 1;
   }
   if (kind == RSTV_HLE_VKVTX) {
-    static unsigned gk;
-    if (pc != 0x0602A912 || !rstv_hle_checked(&gk, pc, &rstv_vk_vtx_sig))
+    static unsigned gk, g2;
+    if (pc == 0x0602A912 ? !rstv_hle_checked(&gk, pc, &rstv_vk_vtx_sig) : (pc & 0x0FFFFFFF) != 0x060288B2 || !rstv_hle_checked(&g2, pc, &rstv_vf2_vtx_sig))
       return 0;
     u32 cyc = 0;
     if (!RstvHleVkVtx(&cyc))
@@ -6611,7 +6627,7 @@ int DynarecSh2::RstvHleStub()
   const u32 pc = GET_PC();
   rstv_hle_stub_calls++;
   for (int k = 0; k < rstv_hle_n; k++)
-    if (rstv_hle[k].pc == pc) {
+    if ((rstv_hle[k].pc & 0x0FFFFFFF) == (pc & 0x0FFFFFFF)) {
       if (!rstv_hle_on)
         break;
       rstv_act_pc = 0x14;
