@@ -1,4 +1,4 @@
-// ADR-209: update check and install. At start a thread asks the GitHub API for the releases of Reyanon/ReST-V; the
+// ADR-209: update check and install. At start a thread asks the GitHub API for the releases of this fork; the
 // full releases newer than this build give the notes shown in the game list (Update / Close / Skip this version). An
 // update downloads the release's package (the zip with the VPK, or a VPK), unpacks the VPK's files to
 // ux0:data/saturn/update/files and exits; the kernel helper copies them into the app folder once the app is gone (no
@@ -39,7 +39,7 @@ extern int rstv_kctrl_ready(void);
 #define DATA_DIR "ux0:data/saturn"
 #define UPD_DIR DATA_DIR "/update"
 #define SKIP_PATH DATA_DIR "/update_skip.txt"
-#define API_URL "https://api.github.com/repos/Reyanon/ReST-V/releases?per_page=30"
+#define API_URL "https://api.github.com/repos/marcellomassardo-collab/saturn-vita/releases?per_page=30"
 #define CA_PATH "app0:cacert.pem"
 
 static volatile int s_ready;       // 1: a newer release is known
@@ -209,7 +209,7 @@ static int http_get(const char *url, Buf *b, long timeout_s)
 				RSTV_LOG("update: TLS %s: -%x (verify %x)", host, -e, mbedtls_ssl_get_verify_result(&ssl));
 			else {
 				static char req[2560];
-				const int rn = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ReST-V/" RSTV_VERSION
+				const int rn = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: saturn-vita/" RSTV_VERSION
 					"\r\nAccept: application/vnd.github+json\r\nConnection: close\r\n\r\n", path, host);
 				for (int w = 0; w < rn;) {
 					e = mbedtls_ssl_write(&ssl, (const unsigned char *)req + w, (size_t)(rn - w));
@@ -715,7 +715,7 @@ const char *rstv_update_install(void (*progress)(const char *stage, int percent)
 	rstv_kctrl_cpu3_release(); // (ADR-218)
 	for (int i = 5; i > 0; i--) { // (percent -2: the stage text alone)
 		char t[96];
-		snprintf(t, sizeof(t), "ReST-V closes in %d s to install %s. Start it again then.", i, s_tag);
+		snprintf(t, sizeof(t), "Saturn closes in %d s to install %s. Start it again then.", i, s_tag);
 		progress(t, -2);
 		sceKernelDelayThread(1000 * 1000);
 	}

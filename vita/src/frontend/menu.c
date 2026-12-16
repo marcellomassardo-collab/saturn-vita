@@ -1247,12 +1247,14 @@ static void bind_begin(int all)
 
 // About: vertically scrolling text (empty string = blank line, starting with '#' = heading line)
 static const char *const s_about[] = {
-	"#ReST-V for Vita",
+	"Saturn Vita, a Sega Saturn emulator",
 	"Version " RSTV_VERSION " (" RSTV_VERSION_DATE ")",
-	"Developed by Reyanon",
+	"  https://github.com/marcellomassardo-collab/saturn-vita",
+	"",
+	"#ReST-V for Vita",
+	"Made from ReST-V, the ST-V arcade emulator by Reyanon",
 	"  https://github.com/Reyanon",
 	"",
-	"Sega ST-V / System C / C2 arcade board emulator",
 	"Games (c) their owners. ROM images are not included.",
 	"Not affiliated with or endorsed by Sega.",
 	"Free software under the GNU GPL version 3.",
@@ -4463,7 +4465,7 @@ const char *rstv_game_select(const char *initial_set, const char *rom_dir)
 				upd_offered = 0; // (the update window below, again)
 				msg[0] = 0;
 			} else if (st == RSTV_UPD_LATEST)
-				snprintf(msg, sizeof(msg), "ReST-V is up to date (%s)", RSTV_VERSION);
+				snprintf(msg, sizeof(msg), "Saturn is up to date (%s)", RSTV_VERSION);
 			else
 				snprintf(msg, sizeof(msg), "Update check failed\nNo network, or GitHub could not be reached");
 			dirty = 1;

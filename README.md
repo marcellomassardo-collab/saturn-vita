@@ -1,21 +1,23 @@
-<p align="center">
-<img width="840" height="500" alt="ReST-V" src="vita/sce_sys_src/bg.png" />
-</p>
+<p align="center"><img src="docs/banner.png" alt="Saturn Vita"></p>
 
-<h1 align="center">ReST-V</h1>
+# Saturn Vita
 
-<p align="center">
-  <b>Sega ST-V and System C / C2 arcade emulator for PlayStation Vita</b><br>
-  Yabause based &middot; SH-2 dynarec for ARMv7 &middot; GPU VDP1/VDP2 rendering &middot; 174 sets<br>
-  <a href="https://www.patreon.com/Reyanon">Support on Patreon</a> or <a href="https://ko-fi.com/reyanon">Ko-Fi</a>
-</p>
+Sega Saturn games on the PlayStation Vita, at up to 60 fps and at the Vita's own 960x544.
 
-> **This branch (`saturn`)** turns ReST-V into a **Sega Saturn** emulator for
-> the Vita (app "Saturn", title ID SATV00001): CD games from
-> `ux0:data/saturn/dischi` (one folder per game with its .cue), BIOS chosen
-> from the disc region, automatic resolution (x2 / x1) to keep the frame
-> rate, poll-loop skipping in the SH-2 dynarec, sprite-window RBG0 on the GPU,
-> stretched audio when the frame rate drops. Build: `vita/build_saturn.sh`.
+- **Sharp**: the 3D is drawn by the Vita's GPU at twice the Saturn's resolution. When a scene is too heavy the resolution steps down by itself, and the speed stays.
+- **Fast**: both SH-2 processors are recompiled for the Vita's CPU. In heavy games (Virtua Fighter 2 runs at 45-60 fps in a fight) the sound is stretched instead of crackling.
+- **Simple**: one folder for each game, and the BIOS is chosen from the region of the disc.
+
+## Install
+
+1. Download `saturn-vita.vpk` from the [latest release](../../releases/latest) and install it with VitaShell.
+2. Put your own BIOS in `ux0:data/saturn` (`mpr-17933.bin` for European and American games, `sega_101.bin` for Japanese ones; one is enough to start) and each game in its own folder, with its `.cue`, in `ux0:data/saturn/dischi`.
+
+You need a Vita with HENkaku or Enso, and `libshacccg.suprx` installed. Nothing of Sega is included: no BIOS, no games.
+
+Build it yourself with `vita/build_saturn.sh`.
+
+Saturn Vita is made from [ReST-V](https://github.com/Reyanon/ReST-V), Reyanon's ST-V arcade emulator, under the same GPLv3. What follows is the original documentation of ReST-V: its downloads and its support pages are those of that project.
 
 ---
 
