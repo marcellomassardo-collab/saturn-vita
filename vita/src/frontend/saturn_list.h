@@ -1,4 +1,4 @@
-// Saturn discs in ux0:data/saturn/dischi (a folder per game with its .cue, or .cue files right there)
+// Saturn discs in ux0:data/saturn/games (a folder per game with its .cue, or .cue files right there)
 #ifndef SATURN_LIST_H
 #define SATURN_LIST_H
 #include "stv.h"
