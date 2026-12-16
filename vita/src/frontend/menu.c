@@ -146,8 +146,8 @@ static uint32_t brand_col(void)
 // "Re" white + "ST-V" in the brand colour (the theme accent, as the app art; owner). Returns the width
 static int draw_brand(UiCanvas *c, int x, int y, float scale)
 {
-	int w = ui_text(c, x, y, COL_TEXT, scale, "Re");
-	w += ui_text(c, x + w, y, COL_BRAND, scale, "ST-V");
+	int w = ui_text(c, x, y, COL_TEXT, scale, "Saturn ");
+	w += ui_text(c, x + w, y, COL_BRAND, scale, "Vita");
 	return w;
 }
 
@@ -1247,7 +1247,8 @@ static void bind_begin(int all)
 
 // About: vertically scrolling text (empty string = blank line, starting with '#' = heading line)
 static const char *const s_about[] = {
-	"Saturn Vita, a Sega Saturn emulator",
+	"#Saturn Vita",
+	"Sega Saturn emulator",
 	"Version " RSTV_VERSION " (" RSTV_VERSION_DATE ")",
 	"  https://github.com/marcellomassardo-collab/saturn-vita",
 	"",
@@ -3217,9 +3218,9 @@ static void menu_paint(UiCanvas *c, int overlay)
 			break;
 		case PAGE_ABOUT: {
 			const int k = s_about_scroll + i;
-			if (k < ABOUT_LINES && !strncmp(s_about[k], "#ReST-V", 7)) { // (the brand colours, as the title)
+			if (k < ABOUT_LINES && !strncmp(s_about[k], "#Saturn Vita", 12)) { // (the brand colours, as the title)
 				const int bw = draw_brand(c, px + 24, ty, 1.0f);
-				ui_text(c, px + 24 + bw, ty, COL_SEL, 1.0f, s_about[k] + 7);
+				ui_text(c, px + 24 + bw, ty, COL_SEL, 1.0f, s_about[k] + 12);
 			} else if (k < ABOUT_LINES && s_about[k][0]) {
 				const int head = s_about[k][0] == '#';
 				ui_text(c, px + 24, ty, head ? COL_SEL : (s_about[k][0] == ' ' ? COL_DIM : COL_TEXT), head ? 1.0f : 0.85f,
@@ -4758,9 +4759,9 @@ const char *rstv_game_select(const char *initial_set, const char *rom_dir)
 						continue;
 					const int head = t[0] == '#';
 					const int ay = py + TITLE_H + i * ABOUT_LH + 22;
-					if (!strncmp(t, "#ReST-V", 7)) { // (the brand colours, as the title)
+					if (!strncmp(t, "#Saturn Vita", 12)) { // (the brand colours, as the title)
 						const int bw = draw_brand(c, px + 24, ay, 1.0f);
-						ui_text(c, px + 24 + bw, ay, COL_SEL, 1.0f, t + 7);
+						ui_text(c, px + 24 + bw, ay, COL_SEL, 1.0f, t + 12);
 						continue;
 					}
 					ui_text(c, px + 24, ay, head ? COL_SEL : (t[0] == ' ' ? COL_DIM : COL_TEXT), head ? 1.0f : 0.85f, t + head);
