@@ -13,9 +13,9 @@ project(restv C CXX ASM)
 set(RSTV_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
-set(VITA_APP_NAME "Saturn (prova)")
+set(VITA_APP_NAME "Saturn Vita")
 set(VITA_TITLEID  "SATV00001")
-set(VITA_VERSION  "00.01")
+set(VITA_VERSION  "01.00")
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -206,7 +206,7 @@ foreach(f ${RSTV_SCE_SYS_FILES})
 endforeach()
 
 set(RSTV_SFO "${CMAKE_BINARY_DIR}/param.sfo")
-set(RSTV_VPK "${CMAKE_BINARY_DIR}/${PROJECT_NAME}.vpk")
+set(RSTV_VPK "${CMAKE_BINARY_DIR}/saturn-vita.vpk")
 add_custom_command(OUTPUT "${RSTV_SFO}"
   COMMAND vita-mksfoex -s APP_VER=${VITA_VERSION} -s TITLE_ID=${VITA_TITLEID}
           "${VITA_APP_NAME}" "${RSTV_SFO}"

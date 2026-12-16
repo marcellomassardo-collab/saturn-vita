@@ -1,4 +1,4 @@
-// ADR-209: update check and install from the GitHub releases of Reyanon/ReST-V
+// ADR-209: update check and install from the GitHub releases of this fork
 #ifndef RSTV_UPDATE_H
 #define RSTV_UPDATE_H
 
