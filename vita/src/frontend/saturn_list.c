@@ -3,10 +3,11 @@
 #include <string.h>
 #include <strings.h>
 #include <psp2/io/dirent.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 
 #define ROOT "ux0:data/saturn"
-#define DISCS ROOT "/dischi"
+#define DISCS ROOT "/games"
 
 static struct { char set[16], title[128], cue[400]; StvGameInfo info; } s_g[SAT_MAX];
 static int s_n, s_scanned;
@@ -48,6 +49,7 @@ int sat_scan(void)
 {
 	s_n = 0;
 	s_scanned = 1;
+	sceIoRename(ROOT "/dischi", DISCS); // (first versions: Italian folder name)
 	sceIoMkdir(DISCS, 0777);
 	SceIoDirent e, f;
 	char dir[300], path[400];

@@ -11,7 +11,7 @@ Sega Saturn games on the PlayStation Vita, at up to 60 fps and at the Vita's own
 ## Install
 
 1. Download `saturn-vita.vpk` from the [latest release](../../releases/latest) and install it with VitaShell.
-2. Put your own BIOS in `ux0:data/saturn` (`mpr-17933.bin` for European and American games, `sega_101.bin` for Japanese ones; one is enough to start) and each game in its own folder, with its `.cue`, in `ux0:data/saturn/dischi`.
+2. Put your own BIOS in `ux0:data/saturn` (`mpr-17933.bin` for European and American games, `sega_101.bin` for Japanese ones; one is enough to start) and each game in its own folder, with its `.cue`, in `ux0:data/saturn/games`.
 
 You need a Vita with HENkaku or Enso, and `libshacccg.suprx` installed. Nothing of Sega is included: no BIOS, no games.
 
