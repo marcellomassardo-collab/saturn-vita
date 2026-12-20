@@ -14,6 +14,7 @@
 #include "platform/cpu3.h"
 #include "video/gx.h"
 #include <psp2/kernel/processmgr.h>
+#include <psp2/io/stat.h>
 #include "video/neon.h"
 #include "frontend/avsnap.h"
 
@@ -802,6 +803,62 @@ static void draw_touch_fx(void)
 	}
 }
 unsigned rstv_pres_win_us, rstv_pres_draw_us, rstv_pres_end_us, rstv_pres_lock_us, rstv_pres_gpu_us, rstv_pres_all_us;
+// The viewer on the PC (vita_pc) touches ux0:data/vita_pc/vsr every 2 s while its window is open. Then the picture goes
+// out 1:1, as the GPU drew it (no stretching to the screen), and row 0 carries where it is and its shape: the viewer cuts
+// it out and its super resolution enlarges the real picture instead of the squares of a stretched one.
+int rstv_vsr_on(void)
+{
+	static int on;
+	static uint64_t last_check, last_change;
+	static SceDateTime seen;
+	const uint64_t now = sceKernelGetProcessTimeWide();
+	if (now - last_check < 1000000u)
+		return on;
+	last_check = now;
+	SceIoStat st;
+	if (sceIoGetstat("ux0:data/vita_pc/vsr", &st) < 0) {
+		on = 0;
+		return 0;
+	}
+	if (memcmp(&st.st_mtime, &seen, sizeof(seen))) {
+		const int first = !seen.year;
+		seen = st.st_mtime;
+		if (!first)
+			last_change = now, on = 1;
+	}
+	if (on && now - last_change > 6000000u)
+		on = 0; // (the viewer closed or died: back to the full screen)
+	return on;
+}
+static void vsr_cell(float x, float w)
+{
+	float *v = (float *)gx_temp(8 * sizeof(float));
+	if (!v)
+		return;
+	const float d[8] = { x, 0, x + w, 0, x, 2, x + w, 2 };
+	memcpy(v, d, sizeof(d));
+	gx_draw(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, gx_seq_indices(4), 4);
+}
+// row 0-1: 80 bits of 4 pixels, white = 1: 0xA55A, x y w h (11 bits each), shape an:ad (6 bits each), sum of the bytes before
+static void vsr_mark(int x, int y, int w, int h, int an, int ad)
+{
+	uint8_t b[10];
+	uint64_t q = ((uint64_t)x << 53) | ((uint64_t)y << 42) | ((uint64_t)w << 31) | ((uint64_t)h << 20) | ((uint64_t)an << 14) | ((uint64_t)ad << 8);
+	b[0] = 0xA5;
+	b[1] = 0x5A;
+	for (int i = 0; i < 7; i++)
+		b[2 + i] = (uint8_t)(q >> (56 - 8 * i));
+	b[9] = 0;
+	for (int i = 0; i < 9; i++)
+		b[9] += b[i];
+	gx_use(s_prog_fill);
+	const float white[4] = { 1, 1, 1, 1 }, sc[4] = { 2.0f / 960.0f, 2.0f / 544.0f, 0, 0 };
+	gx_set4(s_u_fill_color, white);
+	gx_set4(s_u_fill_scale, sc);
+	for (int i = 0; i < 80; i++)
+		if (b[i / 8] & (0x80 >> (i % 8)))
+			vsr_cell((float)(4 * i), 4.0f);
+}
 void rstv_video_present(void)
 {
 	if (!s_prog_img || !s_prog_fill)
@@ -830,6 +887,7 @@ void rstv_video_present(void)
 			gx_draw(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, gx_seq_indices(4), 4);
 		}
 	}
+	int vsr_x = -1, vsr_y = 0, vsr_w = 0, vsr_h = 0, vsr_an = 4, vsr_ad = 3;
 	if (s_ready >= 0 || s_gpu_last) {
 		const GxTex *t;
 		int w, h;
@@ -861,12 +919,26 @@ void rstv_video_present(void)
 			if (s_scale_mode == 3) // 14:9 (user request: 4:3 squeezed round shapes, full was too wide): half of 4:3's
 				dw = (dw + 960.0f) * 0.5f; // black side bars filled
 		}
-		const float x0 = (960.0f - dw) * 0.5f, y0 = (544.0f - dh) * 0.5f;
+		int vsr_k = 0; // (> 0: the picture 1:1 for the PC, or a whole fraction of it if bigger than the screen)
+		if (!side && w > 0 && h > 0 && rstv_vsr_on()) {
+			vsr_k = w > 960 || h > 540 ? 2 : 1; // (2: bigger than the screen, made smaller to fit: smooth, no squares)
+			if (s_scale_mode == 1 || s_scale_mode == 3) // (integer: the picture's own shape; 14:9 as it is shown)
+				vsr_an = s_scale_mode == 1 ? 0 : 14, vsr_ad = s_scale_mode == 1 ? 0 : 9;
+			else if (s_scale_mode == 2)
+				vsr_an = 16, vsr_ad = 9;
+			const float f = vsr_k == 1 ? 1.0f : (960.0f / w < 540.0f / h ? 960.0f / w : 540.0f / h);
+			dw = (float)(int)(w * f);
+			dh = (float)(int)(h * f);
+		}
+		const float x0 = vsr_k ? (float)(((960 - (int)dw) / 2) & ~1) : (960.0f - dw) * 0.5f,
+			y0 = vsr_k ? (float)((((544 - (int)dh) / 2) & ~1) < 2 ? 2 : (((544 - (int)dh) / 2) & ~1)) : (544.0f - dh) * 0.5f;
+		if (vsr_k)
+			vsr_x = (int)x0, vsr_y = (int)y0, vsr_w = (int)dw, vsr_h = (int)dh;
 		s_pic_x = (int)(x0 + 0.5f);
 		s_pic_y = (int)(y0 + 0.5f);
 		s_pic_w = (int)(dw + 0.5f);
 		s_pic_h = (int)(dh + 0.5f);
-		if (s_border && s_scale_mode != 2) {
+		if (s_border && s_scale_mode != 2 && vsr_x < 0) {
 			// ADR-126 border: fill the whole screen with artwork (if any) or solid color, then the game screen
 			if (s_border == 1 && s_art_blank && neon) {
 				// ADR-236 / 240: no artwork of its own: the neon corridor (from ReBOX). Its still part copied beside the
@@ -902,12 +974,12 @@ void rstv_video_present(void)
 					draw_marquee((int)(x0 + 0.5f), (int)(dw + 0.5f));
 			}
 		}
-		gx_tex_filter((GxTex *)t, s_filter);
+		gx_tex_filter((GxTex *)t, vsr_x >= 0 && vsr_k == 1 ? 0 : s_filter);
 		gx_use(s_prog_img);
 		gx_set_tex(s_u_img_tex, t);
 		quad_rot(s_prog_img, s_u_img_scale, x0, y0, x0 + dw, y0 + dh, (float)w / t->w, (float)h / t->h, s_rot);
 		// ADR-126 scanlines: game line count (half for double-line screens); not on a turned picture (they would cross it)
-		GxTex *sc = s_prog_osd && !side ? scan_texture((int)(dh + 0.5f), h > 256 ? h / 2 : h) : NULL;
+		GxTex *sc = s_prog_osd && !side && vsr_x < 0 ? scan_texture((int)(dh + 0.5f), h > 256 ? h / 2 : h) : NULL;
 		if (sc) {
 			gx_use(s_prog_osd);
 			gx_set_tex(s_u_osd_tex, sc);
@@ -992,6 +1064,8 @@ void rstv_video_present(void)
 			quad(s_prog_layer, s_u_layer_scale, x0, y0, x0 + w, y0 + h, 0, 0, w / t->w, h / t->h);
 	}
 	draw_touch_fx();
+	if (vsr_x >= 0)
+		vsr_mark(vsr_x, vsr_y, vsr_w, vsr_h, vsr_an, vsr_ad);
 	const uint64_t pt2 = sceKernelGetProcessTimeWide();
 	gx_end();
 	const uint64_t pt3 = sceKernelGetProcessTimeWide();

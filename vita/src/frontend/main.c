@@ -1860,7 +1860,14 @@ next_game:
 				static uint64_t next_try, raised_at;
 				const double wait_ms = rstv_pres_win_us / 60000.0;
 				rstv_pres_win_us = 0;
-				if (!rstv_hr_fixed && !rstv_fastboot_now) {
+				// the viewer on the PC open (video_gxm.c): the picture goes out 1:1 as the GPU drew it, never stretched here
+				extern int rstv_vsr_on(void);
+				int vw, vh;
+				rstv_emu_screen_size(&vw, &vh);
+				const int vsr_big = !rstv_hr_fixed && rstv_vsr_on() && (vw * 2 > 960 || vh * 2 > 540); // (2x only if it fits, as drawn)
+				if (vsr_big)
+					rstv_hr_want = 1;
+				else if (!rstv_hr_fixed && !rstv_fastboot_now) {
 					if (rstv_hr_now == 2 && rstv_hr_want == 2) {
 						bad = osd_fps < 54.0 && wait_ms > 3.0 ? bad + 1 : 0; // (near 60 the vsync wait looks the same: 2D games at 57-59 went native)
 						if (bad >= 2) {
