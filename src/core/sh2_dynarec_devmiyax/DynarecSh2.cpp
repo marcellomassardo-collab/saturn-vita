@@ -1419,7 +1419,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
       if (ParentT) {
         addrs &pl = ParentT[adress_mask(addr)];
         const u32 sa = adress_mask(start_addr);
-        if (pl.empty() || pl.back() != sa) pl.push_back(sa);
+        pl.add(sa);
         RSTV_MARK_CODE(addr);
       }
 #endif
@@ -1450,7 +1450,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
     if (ParentT) {
       u32 keepaddr = adress_mask(addr);
       { addrs &pl = ParentT[keepaddr]; const u32 sa = adress_mask(start_addr);
-        if (pl.empty() || pl.back() != sa) pl.push_back(sa); } // ReST-V: same as push_back + unique, no O(n) pass
+        pl.add(sa); }
       RSTV_MARK_CODE(addr);
     }
 #endif
@@ -1532,7 +1532,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
           if (ParentT) {
             u32 keepaddr = adress_mask(addr);
             { addrs &pl = ParentT[keepaddr]; const u32 sa = adress_mask(start_addr);
-              if (pl.empty() || pl.back() != sa) pl.push_back(sa); } // ReST-V: same as push_back + unique, no O(n) pass
+              pl.add(sa); }
             RSTV_MARK_CODE(addr);
           }
 #endif
@@ -1573,7 +1573,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
           if (ParentT) {
             u32 keepaddr = adress_mask(addr);
             { addrs &pl = ParentT[keepaddr]; const u32 sa = adress_mask(start_addr);
-              if (pl.empty() || pl.back() != sa) pl.push_back(sa); } // ReST-V: same as push_back + unique, no O(n) pass
+              pl.add(sa); }
             RSTV_MARK_CODE(addr);
           }
 #endif
@@ -1611,7 +1611,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
           const u32 sa = adress_mask(start_addr);
           for (u32 a = la; a < la + (isl ? 4u : 2u); a += 2) {
             addrs &pl = ParentT[adress_mask(a)];
-            if (pl.empty() || pl.back() != sa) pl.push_back(sa);
+            pl.add(sa);
             RSTV_MARK_CODE(a);
           }
         }
@@ -1913,7 +1913,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
       if (ParentT) {
         u32 keepaddr = adress_mask(addr);
         { addrs &pl = ParentT[keepaddr]; const u32 sa = adress_mask(start_addr);
-          if (pl.empty() || pl.back() != sa) pl.push_back(sa); } // ReST-V: same as push_back + unique, no O(n) pass
+          pl.add(sa); }
         RSTV_MARK_CODE(addr);
       }
 #endif
