@@ -109,6 +109,15 @@ struct addrs {
     }
     data()[n_++] = v;
   }
+  // Each block start once. Looking only at the last entry is not enough: two overlapping blocks compiled in turn
+  // (Sonic R, in a race) added themselves again every time, until the 16-bit capacity wrapped to 0 at 65536 entries
+  // and push_back copied 128 KB over the heap. The starts are few (one block or two), so the search is short.
+  void add(u32 v) {
+    const u32 *d = data();
+    for (u32 i = n_; i > 0; i--)
+      if (d[i - 1] == v) return;
+    push_back(v);
+  }
   void clear() { n_ = 0; }
   void remove(u32 v) {
     u32 *d = data();
