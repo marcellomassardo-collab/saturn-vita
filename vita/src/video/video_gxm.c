@@ -852,7 +852,7 @@ static void vsr_mark(int x, int y, int w, int h, int an, int ad)
 	for (int i = 0; i < 9; i++)
 		b[9] += b[i];
 	gx_use(s_prog_fill);
-	const float white[4] = { 1, 1, 1, 1 }, sc[4] = { 2.0f / 960.0f, 2.0f / 544.0f, 0, 0 };
+	const float white[4] = { 0.25f, 0.25f, 0.25f, 1 }, sc[4] = { 2.0f / 960.0f, 2.0f / 544.0f, 0, 0 };
 	gx_set4(s_u_fill_color, white);
 	gx_set4(s_u_fill_scale, sc);
 	for (int i = 0; i < 80; i++)
