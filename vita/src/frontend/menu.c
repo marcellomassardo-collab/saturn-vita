@@ -1186,7 +1186,7 @@ static const char *page_row_help(void)
 		case D_FPS: return "Frames per second in a corner of the game picture";
 		case D_ASPECT: return "4:3, 14:9 (between 4:3 and full), the full screen, or the largest whole-number scale";
 		case D_ROTATE: return "Auto: vertical games upright. Vertical L / R: hold the Vita turned, the controls turn with it";
-		case D_FILTER: return "Smooth or sharp pixels";
+		case D_FILTER: return "Bilinear filter or nearest pixel";
 		case D_SCAN: return "Lines over the picture like an arcade monitor (CRT) or a pixel grid";
 		case D_SCAN_STR: return "How dark the scanlines are";
 		case D_BORDER: return "Beside the game picture (4:3, Integer): black, the game's artwork, or a color";
@@ -1548,7 +1548,7 @@ static int aspect_pos(int a)
 			return i;
 	return 0;
 }
-static const char *const filter[] = { "Smooth", "Sharp" };
+static const char *const filter[] = { "Bilinear filter", "Nearest pixel" };
 static const char *const scan[] = { "Off", "CRT soft", "CRT sharp", "Every 2 px", "Every 3 px", "Every 4 px" };
 static const char *const scan_str[] = { "Light", "Medium", "Heavy" };
 static const char *const border[] = { "Black", "Artwork", "Color", "Marquee" };
