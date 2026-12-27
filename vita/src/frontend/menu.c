@@ -1397,6 +1397,15 @@ void rstv_kctrl_cpu3_release(void)
 // call every frame anywhere: 1 once per single PS press, when PS is let go (owner: PS + START takes a screenshot, the
 // menu must not cover it: START while PS is held drops that press); a double press goes home
 static int s_ps_pending; // a single press counted, PS still held
+// Vita Hub has the PS button (its own pause menu opens over the game): ours stays closed, SELECT+START opens it
+static int ps_is_hubs(void)
+{
+	const SceUID s = sceKernelOpenSema("VitaHubPS");
+	if (s < 0)
+		return 0;
+	sceKernelCloseSema(s);
+	return 1;
+}
 static int ps_poll(void)
 {
 	if (s_kctrl < 0)
@@ -1407,6 +1416,12 @@ static int ps_poll(void)
 		return 0;
 	}
 	const unsigned st = rstvKCtrlPsState(), one = st & 0x7FFF, two = (st >> 15) & 0x7FFF;
+	if ((one != s_ps_one || two != s_ps_two) && ps_is_hubs()) {
+		s_ps_one = one;
+		s_ps_two = two;
+		s_ps_pending = 0;
+		return 0;
+	}
 	if (two != s_ps_two) {
 		s_ps_two = two;
 		s_ps_one = one;
