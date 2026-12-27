@@ -4586,6 +4586,10 @@ static void preload_dir(const char *dir, int *pnc, int *pnr, int *pnn, int *pnsk
 	snprintf(pre_r, sizeof(pre_r), "rv_%08x_", (unsigned)fnv_str(s_fs_rbg2));
 	int nc = *pnc, nr = *pnr, nskip = *pnskip;
 	SceIoDirent e;
+	static uint32_t seen[4096]; // the names in the user's cache, read first (asking the card about each shipped file took 4 s and more)
+	static int nseen;
+	if (!shipped)
+		nseen = 0;
 	// pass 1: this game's listed composite variants + NBG/RBG variants; pass 2 (if a list exists): up to 128 composite variants not yet in the list
 	// (avoids the registration delay on first encounter before the list fills, leaves room for new variants)
 	for (int pass = 0; pass < 2; pass++) {
@@ -4596,34 +4600,28 @@ static void preload_dir(const char *dir, int *pnc, int *pnr, int *pnn, int *pnsk
 			break;
 	}
 	while (sceIoDread(d, &e) > 0) {
-		if (shipped) { // (the user's cache has its own copy: already read)
-			char up[160];
-			SceIoStat ust;
-			snprintf(up, sizeof(up), VARLIST_DIR "/%s", e.d_name);
-			if (sceIoGetstat(up, &ust) >= 0)
-				continue;
+		{
+			const uint32_t nh = fnv_str(e.d_name);
+			if (!shipped) {
+				if (pass == 0 && nseen < 4096)
+					seen[nseen++] = nh;
+			} else {
+				int k = 0;
+				while (k < nseen && seen[k] != nh)
+					k++;
+				if (k < nseen)
+					continue; // (already read)
+			}
 		}
 		if (s_cmp_spec && !strncmp(e.d_name, pre_c, 12) && s_nvar < (pass ? 128 : MAX_VARIANTS)) {
 			if (s_cl_loaded && cl_has((uint32_t)strtoul(e.d_name + 12, NULL, 16)) != !pass) {
 				nskip += pass == 0; // outside the list (another game, or not yet confirmed)
 				continue;
 			}
-			char path[160];
-			snprintf(path, sizeof(path), "%s/%s", dir, e.d_name);
-			FILE *f = fopen(path, "rb");
-			if (!f)
+			long sz;
+			char *buf = (char *)gx_pack_read(e.d_name, dir, NULL, &sz);
+			if (!buf)
 				continue;
-			fseek(f, 0, SEEK_END);
-			const long sz = ftell(f);
-			fseek(f, 0, SEEK_SET);
-			char *buf = (char *)malloc(sz + 1);
-			const int ok = buf && fread(buf, 1, sz, f) == (size_t)sz;
-			fclose(f);
-			if (!ok) {
-				free(buf);
-				continue;
-			}
-			buf[sz] = 0;
 			char *nl = strchr(buf, 10);
 			if (!nl) {
 				free(buf);
@@ -4710,8 +4708,12 @@ static void preload_variants(void)
 	const u64 t0 = RSTV_PROF_T();
 	int nc = 0, nr = 0, nn = 0, nskip = 0;
 	cl_load();
+	const u64 t1 = RSTV_PROF_T();
 	preload_dir(VARLIST_DIR, &nc, &nr, &nn, &nskip);
+	const u64 t2 = RSTV_PROF_T();
+	const int nc_own = nc;
 	preload_dir("app0:shaders", &nc, &nr, &nn, &nskip);
+	const u64 t3 = RSTV_PROF_T();
 	// ADR-066: migration of cached variants from the previous source: worker thread reads files (mig_scan), main registers a few per frame (mig_take)
 	if (!s_preload_again) {
 		s_mig_pending = 1;
@@ -4724,13 +4726,22 @@ static void preload_variants(void)
 		FILE *f = fopen("ux0:data/restv/preload.txt", "w");
 		if (f) {
 			fprintf(f, "preloaded %d compose + %d rbg + %d nbg (%s %s spec %d %d)\n", nc, nr, nn, pre_c, pre_r, s_cmp_spec, s_rbg_spec);
+			fprintf(f, "list %d ms, own cache %d ms (%d), shipped %d ms (%d), not in the list %d\n", (int)((t1 - t0) / 1000), (int)((t2 - t1) / 1000), nc_own, (int)((t3 - t2) / 1000), nc - nc_own, nskip);
 			fclose(f);
 		}
 	}
 }
 
+static void pack_open(void)
+{
+	char path[128];
+	snprintf(path, sizeof(path), VARLIST_DIR "/pack_%s.bin", s_game[0] ? s_game : "all");
+	gx_pack_open(path);
+}
+
 int gvdp2_init(void)
 {
+	pack_open();
 	if (gvdp2_progress)
 		gvdp2_progress(0);
 	shader_lab();
@@ -5070,6 +5081,7 @@ int gvdp2_init(void)
 		gvdp2_progress(300);
 	preload_variants();
 	wide_preload(); // (ADR-220)
+	gx_pack_close();
 	if (gvdp2_progress)
 		gvdp2_progress(1000);
 	s_ok = 1;
@@ -5132,8 +5144,10 @@ int gvdp2_game_start(void)
 	for (int i = 0; i < s_nvar; i++)
 		s_var[i].listed = 0;
 	s_preload_again = 1;
+	pack_open();
 	preload_variants();
 	wide_preload(); // (ADR-220)
+	gx_pack_close();
 	if (gvdp2_progress)
 		gvdp2_progress(1000);
 	RSTV_LOG("gvdp2: ready (game %s)", s_game);
