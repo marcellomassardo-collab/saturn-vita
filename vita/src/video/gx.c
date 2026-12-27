@@ -380,6 +380,149 @@ static void shark_log(const char *msg, shark_log_level level, int line)
 // Cg source -> GXP. Cached in ux0:data/saturn/shaders/<hash>.gxp
 static const SceGxmProgram *compile(const char *src, int fragment);
 static const SceGxmProgram *compile_uncached(const char *src, int fragment, uint32_t h);
+
+// The start of a game reads some 300 small files (shaders and their sources): 10 s and more on a memory card. What one start has
+// read is kept in one file, and the next start reads that. All the names hold a hash of what is inside: an entry is never out of date
+#define PACK_MAGIC 0x314B5052u // "RPK1"
+#define PACK_MAX 768
+struct PackEnt { char name[32]; uint32_t len; const uint8_t *data; int own, used; };
+static struct PackEnt *s_pk;
+static int s_pk_n, s_pk_new;
+static uint8_t *s_pk_mem;
+static char s_pk_path[128];
+static SceUID s_pk_thread = -1; // only the thread that opened it uses it (the compile worker reads its files as before)
+void gx_pack_open(const char *path)
+{
+	s_pk = (struct PackEnt *)calloc(PACK_MAX, sizeof(*s_pk));
+	if (!s_pk)
+		return;
+	s_pk_n = s_pk_new = 0;
+	snprintf(s_pk_path, sizeof(s_pk_path), "%s", path);
+	s_pk_thread = sceKernelGetThreadId();
+	const SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
+	if (f < 0)
+		return;
+	const int size = (int)sceIoLseek32(f, 0, SCE_SEEK_END);
+	sceIoLseek32(f, 0, SCE_SEEK_SET);
+	s_pk_mem = size > 12 && size < (16 << 20) ? (uint8_t *)malloc(size) : NULL;
+	int got = 0;
+	while (s_pk_mem && got < size) {
+		const int r = sceIoRead(f, s_pk_mem + got, size - got);
+		if (r <= 0)
+			break;
+		got += r;
+	}
+	sceIoClose(f);
+	uint32_t hd[3];
+	if (!s_pk_mem || got != size || (memcpy(hd, s_pk_mem, 12), hd[0] != PACK_MAGIC) || hd[2] != (uint32_t)size)
+		return;
+	for (uint32_t i = 0, at = 12; i < hd[1] && i < PACK_MAX && at + 36 <= (uint32_t)size; i++) {
+		struct PackEnt *e = &s_pk[s_pk_n];
+		memcpy(e->name, s_pk_mem + at, 32);
+		e->name[31] = 0;
+		memcpy(&e->len, s_pk_mem + at + 32, 4);
+		if (e->len > (uint32_t)size - at - 36)
+			break;
+		e->data = s_pk_mem + at + 36;
+		at += 36 + ((e->len + 3) & ~3u);
+		s_pk_n++;
+	}
+}
+static int pack_mine(void) { return s_pk && sceKernelGetThreadId() == s_pk_thread; }
+// what the file holds, from the pack or from the first of the two folders that has it; one byte more than its length, 0. The caller frees it
+void *gx_pack_read(const char *name, const char *dir, const char *dir2, long *len)
+{
+	const int mine = pack_mine();
+	for (int i = 0; mine && i < s_pk_n; i++)
+		if (!strcmp(s_pk[i].name, name)) {
+			uint8_t *b = (uint8_t *)malloc(s_pk[i].len + 1);
+			if (!b)
+				return NULL;
+			memcpy(b, s_pk[i].data, s_pk[i].len);
+			b[s_pk[i].len] = 0;
+			*len = (long)s_pk[i].len;
+			s_pk[i].used = 1;
+			return b;
+		}
+	char path[160];
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	FILE *f = fopen(path, "rb");
+	if (!f && dir2) {
+		snprintf(path, sizeof(path), "%s/%s", dir2, name);
+		f = fopen(path, "rb");
+	}
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	const long n = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	uint8_t *b = n > 0 ? (uint8_t *)malloc(n + 1) : NULL;
+	const int ok = b && fread(b, 1, n, f) == (size_t)n;
+	fclose(f);
+	if (!ok) {
+		free(b);
+		return NULL;
+	}
+	b[n] = 0;
+	*len = n;
+	if (mine && s_pk_n < PACK_MAX && strlen(name) < 32) {
+		uint8_t *c = (uint8_t *)malloc(n);
+		if (c) {
+			struct PackEnt *e = &s_pk[s_pk_n++];
+			memcpy(c, b, n);
+			snprintf(e->name, sizeof(e->name), "%s", name);
+			e->len = (uint32_t)n;
+			e->data = c;
+			e->own = e->used = 1;
+			s_pk_new++;
+		}
+	}
+	return b;
+}
+void gx_pack_close(void) // written again when something was missing
+{
+	if (!s_pk)
+		return;
+	if (s_pk_new) {
+		uint32_t size = 12, n = 0;
+		for (int i = 0; i < s_pk_n; i++)
+			if (s_pk[i].used || s_pk_n <= 600) { // (when it grows, what this start did not want is left out)
+				s_pk[i].used = 1;
+				size += 36 + ((s_pk[i].len + 3) & ~3u);
+				n++;
+			}
+		uint8_t *m = (uint8_t *)calloc(1, size);
+		if (m) {
+			const uint32_t hd[3] = { PACK_MAGIC, n, size };
+			memcpy(m, hd, 12);
+			uint32_t at = 12;
+			for (int i = 0; i < s_pk_n; i++) {
+				if (!s_pk[i].used)
+					continue;
+				memcpy(m + at, s_pk[i].name, 32);
+				memcpy(m + at + 32, &s_pk[i].len, 4);
+				memcpy(m + at + 36, s_pk[i].data, s_pk[i].len);
+				at += 36 + ((s_pk[i].len + 3) & ~3u);
+			}
+			const SceUID f = sceIoOpen(s_pk_path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+			if (f >= 0) {
+				const int w = sceIoWrite(f, m, size);
+				sceIoClose(f);
+				if (w != (int)size)
+					sceIoRemove(s_pk_path);
+			}
+			free(m);
+		}
+	}
+	for (int i = 0; i < s_pk_n; i++)
+		if (s_pk[i].own)
+			free((void *)s_pk[i].data);
+	free(s_pk);
+	free(s_pk_mem);
+	s_pk = NULL;
+	s_pk_mem = NULL;
+	s_pk_thread = -1;
+}
 const void *gx_compile(const char *src, int fragment) { return compile(src, fragment); }
 
 // only a few vertex shaders, looked up again on every shader variant registration: keep in memory (ADR-084: a memory card read at registration
@@ -479,20 +622,12 @@ static const SceGxmProgram *compile_uncached(const char *src, int fragment, uint
 	}
 	if (!(s_fresh && fragment))
 #endif
-	f = fopen(path, "rb");
-	if (!f) { // ADR-243: shaders the app ships compiled (app0:shaders/, the same names): no 4-8 s compile on a first run
-		char pk[96];
-		snprintf(pk, sizeof(pk), "app0:shaders/%08x.gxp", (unsigned)h);
-		f = fopen(pk, "rb");
-	}
-	if (f) {
-		fseek(f, 0, SEEK_END);
-		long n = ftell(f);
-		fseek(f, 0, SEEK_SET);
-		void *buf = n > 0 ? malloc(n) : NULL;
-		const int ok = buf && fread(buf, 1, n, f) == (size_t)n;
-		fclose(f);
-		if (ok && sceGxmProgramCheck((const SceGxmProgram *)buf) == 0)
+	{ // ADR-243: the second folder: shaders the app ships compiled (the same names): no 4-8 s compile on a first run
+		char name[16];
+		long n;
+		snprintf(name, sizeof(name), "%08x.gxp", (unsigned)h);
+		void *buf = gx_pack_read(name, SHADER_DIR, "app0:shaders", &n);
+		if (buf && sceGxmProgramCheck((const SceGxmProgram *)buf) == 0)
 			return (const SceGxmProgram *)buf;
 		free(buf);
 	}

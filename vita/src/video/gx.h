@@ -64,6 +64,9 @@ GxProg *gx_prog(const char *vs_src, const char *fs_src, const GxAttr *attrs, int
 GxParam gx_param(const GxProg *p, const char *name);
 // Cg source -> GXP binary (uses disk cache, compiles if missing). Does not touch the shader patcher, so safe from other threads
 const void *gx_compile(const char *src, int fragment);
+void gx_pack_open(const char *path); // one file with all that the start of a game reads (gx.c)
+void *gx_pack_read(const char *name, const char *dir, const char *dir2, long *len);
+void gx_pack_close(void);
 // ADR-193: while set, a compile on the calling thread runs on a helper thread and cb is called about every 50 ms
 void gx_set_busy(void (*cb)(void));
 extern volatile int gx_compiling; // a compile is running under gx_set_busy
