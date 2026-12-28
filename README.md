@@ -19,6 +19,8 @@ Build it yourself with `vita/build_saturn.sh`.
 
 Saturn Vita is made from [ReST-V](https://github.com/Reyanon/ReST-V), Reyanon's ST-V arcade emulator, under the same GPLv3. What follows is the original documentation of ReST-V: its downloads and its support pages are those of that project.
 
+With the help of [Claude Code](https://claude.com/claude-code) :)
+
 ---
 
 ## Table of Contents
