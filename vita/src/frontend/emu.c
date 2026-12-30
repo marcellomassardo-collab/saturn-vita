@@ -226,6 +226,33 @@ int rstv_emu_uses_ari64(const char *romset)
 #endif
 }
 
+// The RAM cartridge a game asks for (0x5A the 1 MB one, 0x5C the 4 MB one): a file "cart.txt" beside the disc with 0, 1 or 4
+// decides; without it, the games known to refuse to start without theirs get it by the disc's name.
+static int sat_cart(const char *cue)
+{
+	static const char *const four[] = { "Final Fight Revenge", "X-Men vs. Street Fighter", "Marvel Super Heroes vs. Street Fighter",
+		"Vampire Savior", "Street Fighter Zero 3", "Dungeons & Dragons Collection", "Pocket Fighter", "Cyberbots" };
+	static const char *const one[] = { "King of Fighters '96", "King of Fighters '97", "Metal Slug", "Samurai Spirits - Amakusa",
+		"Real Bout", "Waku Waku 7", "Groove on Fight" };
+	char p[512];
+	const char *sl = strrchr(cue, '/');
+	if (sl && (size_t)(sl - cue) + 10 < sizeof(p)) {
+		memcpy(p, cue, sl - cue + 1);
+		strcpy(p + (sl - cue) + 1, "cart.txt");
+		FILE *f = fopen(p, "r");
+		if (f) {
+			const int c = fgetc(f);
+			fclose(f);
+			return c == '4' ? CART_DRAM32MBIT : c == '1' ? CART_DRAM8MBIT : CART_NONE;
+		}
+	}
+	for (unsigned i = 0; i < sizeof(four) / sizeof(*four); i++)
+		if (strstr(cue, four[i])) return CART_DRAM32MBIT;
+	for (unsigned i = 0; i < sizeof(one) / sizeof(*one); i++)
+		if (strstr(cue, one[i])) return CART_DRAM8MBIT;
+	return CART_NONE;
+}
+
 int rstv_emu_init(const char *rom_dir, const char *romset, int use_dynarec, char *err, int errlen)
 {
 	yabauseinit_struct yinit;
@@ -286,6 +313,7 @@ int rstv_emu_init(const char *rom_dir, const char *romset, int use_dynarec, char
 		yinit.percoretype = 2;
 		yinit.cdcoretype = CDCORE_ISO;
 		yinit.cdpath = cue;
+		yinit.carttype = sat_cart(cue);
 		yinit.biospath = bios;
 		yinit.regionid = 0;
 		RSTV_LOG("saturn: disc %s bios %s", cue, bios ? bios : "none");
