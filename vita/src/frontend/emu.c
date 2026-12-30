@@ -355,12 +355,12 @@ void rstv_emu_run_frame(uint16_t p1, uint16_t p2, uint8_t system)
 	if ((yabsys.frame_count & 127) == 0)
 		rstv_log_flush(); // diag file (logfile flag)
 	// diag: ux0:data/saturn/pclog = "from to" frames: master/slave PC and PR after each frame in that range
-	static int pl_from = -2, pl_to;
+	static int pl_from = -2, pl_to; static unsigned pl_a, pl_n;
 	if (pl_from == -2) {
 		FILE *pf = fopen("ux0:data/saturn/pclog", "r");
 		pl_from = -1;
 		if (pf) {
-			if (fscanf(pf, "%d %d", &pl_from, &pl_to) != 2)
+			if (fscanf(pf, "%d %d %x %x", &pl_from, &pl_to, &pl_a, &pl_n) < 2)
 				pl_from = -1;
 			fclose(pf);
 		}
@@ -368,6 +368,29 @@ void rstv_emu_run_frame(uint16_t p1, uint16_t p2, uint8_t system)
 	if (pl_from >= 0 && (int)yabsys.frame_count >= pl_from && (int)yabsys.frame_count <= pl_to)
 		RSTV_LOG("pclog f%u m %08x pr %08x sr %03x s %08x", (unsigned)yabsys.frame_count, (unsigned)SH2Core->GetPC(MSH2),
 			(unsigned)SH2Core->GetPR(MSH2), (unsigned)SH2Core->GetSR(MSH2), (unsigned)SH2Core->GetPC(SSH2));
+	if (pl_from >= 0 && (int)yabsys.frame_count == pl_to) { // the code around where the master is, as words
+		u32 base[2] = { (SH2Core->GetPC(MSH2) - 0x60) & ~1u, pl_a };
+		u32 len[2] = { 0xC0, pl_n };
+		for (int k = 0; k < 2; k++)
+			for (u32 a = base[k]; a < base[k] + len[k]; a += 16)
+				RSTV_LOG("mem %08x: %04x %04x %04x %04x %04x %04x %04x %04x", (unsigned)a,
+					MappedMemoryReadWordNocache(a), MappedMemoryReadWordNocache(a + 2), MappedMemoryReadWordNocache(a + 4),
+					MappedMemoryReadWordNocache(a + 6), MappedMemoryReadWordNocache(a + 8), MappedMemoryReadWordNocache(a + 10),
+					MappedMemoryReadWordNocache(a + 12), MappedMemoryReadWordNocache(a + 14));
+		RSTV_LOG("wdt en %d int %d shift %d WTCSR %02x WTCNT %02x VCRWDT %04x IPRA %04x RSTCSR %02x SBYCR %02x", (int)MSH2->wdt.isenable, (int)MSH2->wdt.isinterval,
+			(int)MSH2->wdt.shift, (unsigned)MSH2->onchip.WTCSR, (unsigned)MSH2->onchip.WTCNT, (unsigned)MSH2->onchip.VCRWDT, (unsigned)MSH2->onchip.IPRA,
+			(unsigned)MSH2->onchip.RSTCSR, (unsigned)MSH2->onchip.SBYCR);
+		MSH2->NumberOfInterrupts = SH2Core->GetInterrupts(MSH2, MSH2->interrupts);
+		for (u32 k = 0; k < MSH2->NumberOfInterrupts; k++)
+			RSTV_LOG("pend %u: vec %02x level %u", (unsigned)k, (unsigned)MSH2->interrupts[k].vector, (unsigned)MSH2->interrupts[k].level);
+		RSTV_LOG("pend n %u", (unsigned)MSH2->NumberOfInterrupts);
+		sh2regs_struct rg;
+		SH2Core->GetRegisters(MSH2, &rg);
+		RSTV_LOG("reg %08x %08x %08x %08x %08x %08x %08x %08x", (unsigned)rg.R[0], (unsigned)rg.R[1], (unsigned)rg.R[2], (unsigned)rg.R[3],
+			(unsigned)rg.R[4], (unsigned)rg.R[5], (unsigned)rg.R[6], (unsigned)rg.R[7]);
+		RSTV_LOG("reg %08x %08x %08x %08x %08x %08x %08x %08x", (unsigned)rg.R[8], (unsigned)rg.R[9], (unsigned)rg.R[10], (unsigned)rg.R[11],
+			(unsigned)rg.R[12], (unsigned)rg.R[13], (unsigned)rg.R[14], (unsigned)rg.R[15]);
+	}
 }
 
 void rstv_emu_reset(void)

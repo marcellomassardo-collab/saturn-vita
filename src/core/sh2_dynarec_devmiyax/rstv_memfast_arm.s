@@ -75,6 +75,16 @@ rstv_memGetByte:
   bne \slow
 .endm
 
+/* The C functions take u16/u8 values and may rely on the caller having cleared the upper bits (AAPCS); the generated
+   code passes the whole SH-2 register (Saturn Bomberman: 0xFFFFA522 to WTCSR was not seen as an 0xA5 write, the
+   watchdog timer's overflow flag stayed set and its interrupt, which drives the game's file loading, never came again) */
+rstv_onchip_ww:
+  uxth r1, r1
+  b OnchipWriteWord
+rstv_onchip_wb:
+  uxtb r1, r1
+  b OnchipWriteByte
+
 .global rstv_memSetLong
 .type rstv_memSetLong, %function
 rstv_memSetLong:
@@ -90,7 +100,7 @@ rstv_memSetLong:
 .global rstv_memSetWord
 .type rstv_memSetWord, %function
 rstv_memSetWord:
-  HIGH_CHECK memSetWord, OnchipWriteWord
+  HIGH_CHECK memSetWord, rstv_onchip_ww
   CODE_CHECK memSetWord
   ldr r12, =HighWram
   ldr r12, [r12]
@@ -101,7 +111,7 @@ rstv_memSetWord:
 .global rstv_memSetByte
 .type rstv_memSetByte, %function
 rstv_memSetByte:
-  HIGH_CHECK memSetByte, OnchipWriteByte
+  HIGH_CHECK memSetByte, rstv_onchip_wb
   CODE_CHECK memSetByte
   ldr r12, =HighWram
   ldr r12, [r12]
