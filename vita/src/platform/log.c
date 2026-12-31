@@ -131,7 +131,7 @@ void rstv_log_shutdown(void)
 // safe to call from multiple threads (line buffer on the stack, one sendto per line)
 void rstv_log_printf(const char *fmt, ...)
 {
-	if (s_sock < 0)
+	if (s_sock < 0 && s_diag_fd < 0) // (the diag file alone is enough: no network needed)
 		return;
 
 	char line[LINE_MAX_LEN];
@@ -160,6 +160,8 @@ void rstv_log_printf(const char *fmt, ...)
 		s_diag_len += (unsigned)n;
 		sceKernelUnlockMutex(s_diag_mtx, 1);
 	}
+	if (s_sock < 0)
+		return;
 	// ADR-087: up to 30 lines/s (dropped lines are counted and reported on the next line). Called from several threads, so the count is approximate
 	static volatile uint32_t s_sec, s_cnt, s_drop;
 	const uint32_t sec = (uint32_t)(t / 1000000);
