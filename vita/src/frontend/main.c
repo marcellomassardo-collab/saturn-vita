@@ -1125,7 +1125,8 @@ next_game:
 	{ extern int rstv_pollskip_on; rstv_pollskip_on = !file_exists(DATA_DIR "/nopollskip"); }
 	{ extern int rstv_pollcnt_on; rstv_pollcnt_on = !file_exists(DATA_DIR "/nopollcnt"); } // poll loops with a turn counter (DoA)
 	{ extern int rstv_pollcnt_add; rstv_pollcnt_add = file_exists(DATA_DIR "/pollcntadd"); } // (skipped turns added to the counter: VF2 stalled)
-	{ extern int rstv_pollcall_on; rstv_pollcall_on = file_exists(DATA_DIR "/pollcall"); } // poll loops calling a function: off (12/12: Panzer 42 -> 24-29 fps, VF2 slower)
+	{ extern int rstv_pollcall_on; rstv_pollcall_on = !file_exists(DATA_DIR "/nopollcall"); }
+	{ extern int rstv_pollthr_on; rstv_pollthr_on = !file_exists(DATA_DIR "/nopollthr"); } // poll loops calling a function: off (12/12: Panzer 42 -> 24-29 fps, VF2 slower)
 	{ extern int rstv_pollauto_on; rstv_pollauto_on = !file_exists(DATA_DIR "/nopollauto"); } // automatic poll loops
 	{ extern int rstv_audio_stretch_on; rstv_audio_stretch_on = !file_exists(DATA_DIR "/nostretch"); }
 	rstv_fskip_on = file_exists(DATA_DIR "/fskip"); // (off by default: VF2 gained ~1 fps, the time is in the SH-2s)

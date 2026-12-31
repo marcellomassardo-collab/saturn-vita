@@ -174,6 +174,7 @@ struct Block
 #define BLOCK_WRITE (0x02)
 #define BLOCK_NOCHAIN (0x04) // ReST-V: idle-loop head, always return to Execute before it
 #define BLOCK_POLLHEAD (0x40) // ReST-V: head of a pure read loop (automatic poll skip)
+#define BLOCK_POLLONLY (0x80) // ReST-V: unchained only for the poll skip (lifted from a call loop that never waits)
 
 #define IN_INFINITY_LOOP (-1)
 
@@ -436,7 +437,7 @@ protected:
   u32 pre_exe_count_;
   // poll wait (DELAYDT at a state already seen in this slice): slice number, and the PC and state hash of the last entry
   u32 rstv_slice_gen_ = 0, rstv_pw_gen_ = 0, rstv_pw_pc_ = 0, rstv_pw_hash_ = 0;
-  u32 rstv_ap_gen_ = 0, rstv_ap_pc_ = 0, rstv_ap_hash_ = 0; // automatic poll loops (pure read loops)
+  u32 rstv_ap_gen_ = 0, rstv_ap_pc_ = 0, rstv_ap_hash_ = 0, rstv_ap_cyc_ = 0, rstv_ap_misspc_ = 0, rstv_ap_miss_ = 0; // automatic poll loops (pure read loops)
   int rstv_sleep_ = 0, rstv_sleep_n_ = 0; // ADR-050: idle at an idle PC with no interrupt pending: skip slices
   bool is_slave_ = false;
   u32 pre_PC_;

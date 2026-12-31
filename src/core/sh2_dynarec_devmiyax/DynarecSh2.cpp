@@ -1394,7 +1394,7 @@ int CompileBlocks::EmmitCode(Block *page, addrs * ParentT )
       page->flags |= BLOCK_NOCHAIN;
   // a pure read loop head: blocks return to Execute before it, where the poll skip looks at the registers
   if (rstv_pollskip_on && rstv_pollauto_on && (addr & 0x0FF00000) == 0x06000000 && rstv_ap_pure(addr))
-    page->flags |= BLOCK_NOCHAIN | BLOCK_POLLHEAD;
+    page->flags |= (page->flags & BLOCK_NOCHAIN) ? BLOCK_POLLHEAD : (BLOCK_NOCHAIN | BLOCK_POLLHEAD | BLOCK_POLLONLY);
 #endif
 #if defined(RSTV) && !defined(AARCH64)
   if (rstv_hle_stub_on && !rstv_emit_nostub && !debug_mode_ && (addr & 0x0FF00000) == 0x06000000) {
@@ -2246,7 +2246,7 @@ static int rstv_ap_safe(u16 op)
 }
 // Poll loops that also count their turns in memory (gcc -O0: mov.l @Rc,Rt / add #1,Rt / mov.l Rt,@Rc, DoA's wait for the
 // SCU DSP): the head, the counter's base register and the cycles of one turn; a skip adds the turns it did not run
-extern "C" { int rstv_pollcnt_on = 1, rstv_pollauto_on = 1, rstv_pollcnt_add = 1, rstv_pollcall_on = 1; }
+extern "C" { int rstv_pollcnt_on = 1, rstv_pollauto_on = 1, rstv_pollcnt_add = 1, rstv_pollcall_on = 1, rstv_pollthr_on = 1; }
 struct RstvApCnt { u32 pc; u8 reg; u8 cyc; };
 static RstvApCnt rstv_ap_cnt[32];
 static int rstv_ap_cnt_n;
@@ -2279,6 +2279,8 @@ int rstv_ap_leaf(u32 fn)
         u32 nx = pc + 2;
         if (k == 0x8D || k == 0x8F) { if (!rstv_ap_safe(memGetWord(pc + 2))) break; nx = pc + 4; }
         if (t > pc && sp < 16) stack[sp++] = t; // (forward only: no loops inside the function)
+        // a branch back to a bare return (the rts of the function before, shared by the compiler: Zwei's film waits)
+        if (t < pc && rstv_pollthr_on && memGetWord(t) == 0x000B && rstv_ap_safe(memGetWord(t + 2))) { ok = 1; break; }
         pc = nx;
         continue;
       }
@@ -6996,7 +6998,9 @@ inline int DynarecSh2::Execute(){
       }
     // automatic poll loop: the block went back (at most 0x80 bytes) to a pure loop head with the same registers as the last
     // time in this slice -> the rest of the slice is skipped (ux0:data/saturn/nopollskip turns it off with the DELAYDT one)
-    if (rstv_pollskip_on && !rstv_slave_on && pc <= pBlock->b_addr && pBlock->b_addr - pc < 0x80 &&
+    // (with the slave on its own thread only the master: what it waits for may change during the slice, and then it is
+    // seen one slice late; the master waiting on interrupts and DMA is where the films' time went)
+    if (rstv_pollskip_on && (!rstv_slave_on || (!is_slave_ && rstv_pollthr_on)) && pc <= pBlock->b_addr && pBlock->b_addr - pc < 0x80 &&
         (pc & 0x0FF00000) == 0x06000000 && m_pCompiler->LookupTable[(pc & 0x000FFFFF) >> 1] &&
         (m_pCompiler->LookupTable[(pc & 0x000FFFFF) >> 1]->flags & BLOCK_POLLHEAD)) {
       const u32 *R = GetGenRegPtr();
@@ -7011,6 +7015,9 @@ inline int DynarecSh2::Execute(){
       int creg0;
       bool ok = true;
       { const int cr = rstv_ap_callreg(pc); if (cr >= 0 && !rstv_ap_leaf(R[cr])) ok = false; } // the called function must be able to return by reading only
+      // ...and must have done so in the turn just run: a turn of more than 40 cycles did real work in the call
+      // (12/12: without this Panzer went from 42 to 24-29 fps, its loop being held to two turns a slice)
+      { const int cr = rstv_ap_callreg(pc); if (cr >= 0 && (u32)(m_pDynaSh2->SysReg[4] - rstv_ap_cyc_) > 40u) ok = false; }
       if (rstv_ap_counter(pc, &creg0)) {
         // a loop that counts its turns is skipped only while it waits on the SCU (DoA: the DSP's end flag): VF2 and DoA
         // also count turns elsewhere (timing, loading) and stalled for half a second when those were skipped
@@ -7030,11 +7037,24 @@ inline int DynarecSh2::Execute(){
           }
         }
         rstv_pollskip_n++;
+        rstv_ap_miss_ = 0;
         return IN_INFINITY_LOOP;
+      }
+      // A loop with a call that comes round again in the same slice without being skipped is working, not waiting. After
+      // 256 such turns in a row its head is chained again: unchained it cost Bomberman Fight 50 -> 36 fps and Final Fight
+      // Revenge 54 -> 38 (and Panzer on 12/12), each turn going through the dispatcher
+      if (rstv_ap_gen_ == rstv_slice_gen_ && rstv_ap_pc_ == pc && rstv_ap_callreg(pc) >= 0) {
+        if (rstv_ap_misspc_ != pc) { rstv_ap_misspc_ = pc; rstv_ap_miss_ = 0; }
+        if (++rstv_ap_miss_ >= 256) {
+          auto *hb = m_pCompiler->LookupTable[(pc & 0x000FFFFF) >> 1];
+          if (hb->flags & BLOCK_POLLONLY) hb->flags &= ~(u32)(BLOCK_NOCHAIN | BLOCK_POLLHEAD | BLOCK_POLLONLY);
+          rstv_ap_miss_ = 0;
+        }
       }
       rstv_ap_gen_ = rstv_slice_gen_;
       rstv_ap_pc_ = pc;
       rstv_ap_hash_ = h;
+      rstv_ap_cyc_ = m_pDynaSh2->SysReg[4];
     }
     if (!w && pc == rstv_once_fn && rstv_once_fn) {
       // ADR-042: per-scanline polling function while the game waits for vblank: once per frame, then rts
