@@ -15,7 +15,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "Saturn Vita")
 set(VITA_TITLEID  "SATV00001")
-set(VITA_VERSION  "01.02")
+set(VITA_VERSION  "01.03")
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
