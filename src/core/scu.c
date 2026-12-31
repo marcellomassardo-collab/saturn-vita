@@ -2197,6 +2197,12 @@ void ScuExec(u32 timing) {
   rstv_act = 6;
 #endif
 
+   // A transfer begun by the program's last instructions still runs to its end after END: the wait was only counted
+   // down while the program ran, so T0 stayed set for good (Dead or Alive waits on EX and T0 before a fight)
+   if (!ScuDsp->ProgControlPort.part.EX && ScuDsp->ProgControlPort.part.T0) {
+     for (s32 n = (s32)timing; n > 0 && ScuDsp->ProgControlPort.part.T0; n--)
+       step_dsp_dma(ScuDsp);
+   }
    // is dsp executing?
    if (ScuDsp->ProgControlPort.part.EX) {
      rstv_dsp_slices++;
