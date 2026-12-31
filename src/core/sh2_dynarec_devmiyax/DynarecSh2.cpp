@@ -895,7 +895,7 @@ extern "C" { int rstv_dyn_litc = 1; unsigned rstv_dyn_litc_n; int rstv_dyn_lazyf
 // ReST-V (ADR-135): register cache (rstv_rc.h); rstv_dyn_blkcap > 0 ends blocks after that many instructions (A/B checks)
 #include "rstv_rc.h"
 extern "C" { int rstv_chain_prof = 0; void rstv_chain_fast(void); }
-int rstv_ap_pure(u32 head); int rstv_ap_counter(u32 pc, int *reg); int rstv_ap_callreg(u32 pc); int rstv_ap_leaf(u32 fn); // automatic poll loops (ExecuteCount)
+int rstv_ap_pure(u32 head); int rstv_ap_counter(u32 pc, int *reg); int rstv_ap_callreg(u32 pc); int rstv_ap_leaf(u32 fn); u32 rstv_ap_calltarget(u32 pc, const u32 *R, u32 gbr); // automatic poll loops (ExecuteCount)
 extern "C" int rstv_pollskip_on; extern "C" int rstv_pollauto_on;
 // ADR-136: I/O lock for a C++ scope (taken only while the slave SH-2 runs on its own thread)
 struct RstvIoGuard {
@@ -2252,7 +2252,7 @@ static RstvApCnt rstv_ap_cnt[32];
 static int rstv_ap_cnt_n;
 // Poll loops that call a function each turn (jsr @Rn, Panzer's master: the function reads a flag and returns): the head and
 // the register with the function; a skip needs the function to have a path to rts of reads and register work only
-static struct { u32 pc; u8 reg; } rstv_ap_call[32];
+static struct { u32 pc; u8 reg; u8 kind; u32 val; } rstv_ap_call[32]; // kind 1: the pointer is loaded from @(val*4,GBR) just before the jsr, 2: a literal (val)
 static int rstv_ap_call_n;
 static struct { u32 pc; u32 op; u8 ok; } rstv_ap_leafc[64];
 int rstv_ap_callreg(u32 pc)
@@ -2260,6 +2260,13 @@ int rstv_ap_callreg(u32 pc)
   for (int k = 0; k < rstv_ap_call_n; k++)
     if (rstv_ap_call[k].pc == pc) return rstv_ap_call[k].reg;
   return -1;
+}
+u32 rstv_ap_calltarget(u32 pc, const u32 *R, u32 gbr)
+{
+  for (int k = 0; k < rstv_ap_call_n; k++)
+    if (rstv_ap_call[k].pc == pc)
+      return rstv_ap_call[k].kind == 1 ? memGetLong(gbr + rstv_ap_call[k].val * 4) : rstv_ap_call[k].kind == 2 ? rstv_ap_call[k].val : R[rstv_ap_call[k].reg];
+  return 0;
 }
 int rstv_ap_leaf(u32 fn)
 {
@@ -2333,7 +2340,7 @@ static int rstv_ap_regs(u16 op, u32 *m)
 int rstv_ap_pure(u32 head)
 {
   // depth-first over the window [head, head + 0x80): a path ends outside it or at an unsafe instruction
-  u32 stack[16], msk[16]; u8 lds[16], cnt[16], len[16]; int sp = 0, steps = 0, pure = 0, creg = 0xFF, clen = 0, call = 0xFF, pcall = 0xFF;
+  u32 stack[16], msk[16]; u8 lds[16], cnt[16], len[16]; int sp = 0, steps = 0, pure = 0, creg = 0xFF, clen = 0, call = 0xFF, pcall = 0xFF, ckind = 0; u32 cval = 0;
   u64 seen[2] = {0, 0};
   lds[sp] = 0; cnt[sp] = 0xFF; len[sp] = 0; msk[sp] = 0; stack[sp++] = head;
   while (sp && !pure && steps < 96) {
@@ -2360,7 +2367,13 @@ int rstv_ap_pure(u32 head)
       }
       if ((op & 0xF0FF) == 0x400B && rstv_pollcall_on && call == 0xFF) { // jsr @Rn: checked when the loop is skipped
         if (!rstv_ap_safe(memGetWord(pc + 2))) break;
-        call = (op >> 8) & 15; n += 8; pc += 4; ld = 1; m |= 0xFF; // (the function reads: it polls; r0-r7 are its own)
+        call = (op >> 8) & 15; n += 8; ld = 1; m |= 0xFF; // (the function reads: it polls; r0-r7 are its own)
+        { // the pointer loaded inside the loop, right before the call (Dead or Alive: the master waiting for the slave)
+          const u16 pv = pc > head ? memGetWord(pc - 2) : 0;
+          if (call == 0 && (pv >> 8) == 0xC6) { ckind = 1; cval = pv & 0xFF; }
+          else if ((pv >> 12) == 0xD && ((pv >> 8) & 15) == call) { ckind = 2; cval = memGetLong(((pc - 2 + 4) & ~3u) + (pv & 0xFF) * 4); }
+        }
+        pc += 4;
         continue;
       }
       if ((op >> 12) == 0xA) { // bra
@@ -2393,7 +2406,7 @@ int rstv_ap_pure(u32 head)
         if (rstv_ap_call_n >= 32) return 0;
         rstv_ap_call_n++;
       }
-      rstv_ap_call[q].pc = head; rstv_ap_call[q].reg = (u8)pcall;
+      rstv_ap_call[q].pc = head; rstv_ap_call[q].reg = (u8)pcall; rstv_ap_call[q].kind = (u8)ckind; rstv_ap_call[q].val = cval;
     } else if (q < rstv_ap_call_n)
       rstv_ap_call[q].pc = 0;
   }
@@ -7014,7 +7027,7 @@ inline int DynarecSh2::Execute(){
       h = (h ^ GET_MACL()) * 16777619u;
       int creg0;
       bool ok = true;
-      { const int cr = rstv_ap_callreg(pc); if (cr >= 0 && !rstv_ap_leaf(R[cr])) ok = false; } // the called function must be able to return by reading only
+      { const int cr = rstv_ap_callreg(pc); if (cr >= 0 && !rstv_ap_leaf(rstv_ap_calltarget(pc, R, GET_GBR()))) ok = false; } // the called function must be able to return by reading only
       // ...and must have done so in the turn just run: a turn of more than 40 cycles did real work in the call
       // (12/12: without this Panzer went from 42 to 24-29 fps, its loop being held to two turns a slice)
       { const int cr = rstv_ap_callreg(pc); if (cr >= 0 && (u32)(m_pDynaSh2->SysReg[4] - rstv_ap_cyc_) > 40u) ok = false; }
